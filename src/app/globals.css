@@ -359,3 +359,56 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
   pointer-events: none;
   background: radial-gradient(120% 90% at 85% 0%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 60%);
 }
+
+/* Counselor-shared plan proposals — a letter pinned to the roadmap: a solid
+   teal rail on the left (like the margin-rail), faint radial wash, and a
+   dashed "proposed" inner edge so it never reads as yet another card. */
+.plan-proposal {
+  position: relative;
+  border-left: 3px solid color-mix(in oklab, var(--primary) 62%, transparent);
+}
+.plan-proposal::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(110% 80% at 100% 0%, color-mix(in oklab, var(--primary) 7%, transparent), transparent 55%);
+}
+.plan-quote {
+  border-left: 2px solid color-mix(in oklab, var(--primary) 45%, transparent);
+  padding-left: 10px;
+  quotes: none;
+}
+.plan-steps li {
+  transition: background-color 150ms ease-out;
+}
+.plan-steps li:hover { background: color-mix(in oklab, var(--primary) 5%, transparent); }
+
+/* Rest-first nudge — warmth without alarm: an accent-corner wash, matching
+   the consent card's language but in terracotta (care) instead of teal (data). */
+.rest-nudge { position: relative; overflow: hidden; }
+.rest-nudge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(130% 100% at 0% 100%, color-mix(in oklab, var(--accent) 8%, transparent), transparent 55%);
+}
+
+/* Roadmap quarter headers — a hairline progress rule under the label so each
+   quarter's completion is visible at a glance, not just in the n/N count. */
+.quarter-progress {
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  overflow: hidden;
+}
+.quarter-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--primary) 75%, transparent);
+  transition: width 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}

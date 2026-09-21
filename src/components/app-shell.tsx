@@ -263,6 +263,7 @@ function NotificationsDrawer() {
     task: { icon: UserCheck, tint: "text-accent" },
     flag: { icon: Flag, tint: "text-accent" },
     review: { icon: PenLine, tint: "text-accent" },
+    plan: { icon: Route, tint: "text-primary" },
     offer: { icon: Handshake, tint: "text-primary" },
     system: { icon: Sparkle, tint: "text-muted-foreground" },
   };

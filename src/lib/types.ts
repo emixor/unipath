@@ -20,6 +20,7 @@ export type RosterStudent = {
   signals: string[];
   pulse: { days: number; mood: number; load: number; lastNote: string } | null;
   reviews: { id: string; docId: string; docName: string; requestNote: string; status: string; createdAt: string; reviewedAt: string | null; openNotes?: number }[];
+  plans?: { id: string; title: string; templateId: string; status: string; createdAt: string; respondedAt: string | null; mine: boolean }[];
   applications: { id: string; university: string; program: string; status: string; decision: string; deadline: string | null }[];
   tasks: { id: string; title: string; due: string | null; assignedBy: string; assignedById: string; assignedAt: string | null }[];
   notes: { id: string; body: string; pinned: boolean; createdAt: string }[];

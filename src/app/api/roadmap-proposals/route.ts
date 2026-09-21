@@ -1,0 +1,176 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { currentUserFromRequest } from "@/lib/session";
+import { parse, notify } from "@/lib/server-utils";
+import { planTemplate, templateQuarterKeys } from "@/lib/plan-templates";
+
+export const runtime = "nodejs";
+
+/**
+ * Counselor → student roadmap plans. The desk loop for the Roadmap:
+ * a counselor proposes a structured quarter plan from the template catalog;
+ * the student accepts (imports as OPEN items they own) or declines. Nothing
+ * ever writes into the student's roadmap without their explicit accept —
+ * same ownership rule as task handoff (counselors author, students run).
+ */
+const isCounselor = (role: string) => role === "counselor" || role === "admin";
+
+const serialize = (p: any) => ({
+  id: p.id,
+  templateId: p.templateId,
+  title: p.title,
+  message: p.message,
+  payload: parse<{ q: string; label: string; items: { label: string; tag: string }[] }[]>(p.payload, []),
+  status: p.status,
+  createdAt: p.createdAt,
+  respondedAt: p.respondedAt,
+  counselor: p.counselor ? { id: p.counselor.id, name: p.counselor.name, avatarHue: p.counselor.avatarHue } : undefined,
+  student: p.student ? { id: p.student.id, name: p.student.name, avatarHue: p.student.avatarHue } : undefined,
+});
+
+/** GET: student → plans proposed to me; counselor + ?studentId= → plans I sent. */
+export async function GET(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const url = new URL(req.url);
+  const studentId = url.searchParams.get("studentId");
+
+  if (studentId) {
+    if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
+    const link = await db.rosterLink.findUnique({
+      where: { counselorId_studentId: { counselorId: user.id, studentId } },
+    });
+    if (!link) return Response.json({ error: "That student is not on your desk" }, { status: 403 });
+    const plans = await db.roadmapProposal.findMany({
+      where: { counselorId: user.id, studentId },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    return Response.json({ plans: plans.map(serialize) });
+  }
+
+  const plans = await db.roadmapProposal.findMany({
+    where: { studentId: user.id },
+    include: { counselor: { select: { id: true, name: true, avatarHue: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  return Response.json({ plans: plans.map(serialize) });
+}
+
+/** POST (counselor): propose a template plan to a student on the desk. */
+export async function POST(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  if (!isCounselor(user.role)) return Response.json({ error: "Only counselor accounts can propose plans" }, { status: 403 });
+  const b = await req.json().catch(() => ({}));
+  const tpl = planTemplate(b.templateId);
+  if (!tpl) return Response.json({ error: "Unknown template — pick one from the catalog" }, { status: 400 });
+  if (!b.studentId) return Response.json({ error: "Missing studentId" }, { status: 400 });
+
+  const student = await db.user.findUnique({ where: { id: b.studentId } });
+  if (!student) return Response.json({ error: "Student not found" }, { status: 400 });
+
+  // The desk link is the permission — same rule as notes and tasks.
+  await db.rosterLink.upsert({
+    where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } },
+    create: { counselorId: user.id, studentId: b.studentId },
+    update: {},
+  });
+
+  // Anti-spam guard, stated honestly: two pending plans is the ceiling.
+  const pending = await db.roadmapProposal.count({ where: { studentId: b.studentId, status: "pending" } });
+  if (pending >= 2) {
+    return Response.json(
+      { error: `${student.name} already has 2 plans waiting for a decision. Wait for an answer first.` },
+      { status: 409 },
+    );
+  }
+
+  const payload = tpl.quarters.map((q) => ({ q: q.q, label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) }));
+  const proposal = await db.roadmapProposal.create({
+    data: {
+      counselorId: user.id, studentId: b.studentId,
+      templateId: tpl.id, title: tpl.name,
+      message: typeof b.message === "string" ? b.message.trim().slice(0, 500) : "",
+      payload: JSON.stringify(payload),
+    },
+    include: { counselor: { select: { id: true, name: true, avatarHue: true } }, student: { select: { id: true, name: true, avatarHue: true } } },
+  });
+  await notify(
+    b.studentId, "plan",
+    `${user.name} shared a plan: ${tpl.name}`,
+    "It's waiting on your Roadmap — read the steps, then add it to your road or pass. Your roadmap only changes if you accept.",
+    "roadmap",
+  );
+  return Response.json({ plan: serialize(proposal) }, { status: 201 });
+}
+
+/** PATCH (student): accept (imports as open items) or decline. */
+export async function PATCH(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  if (!b.id || !["accept", "decline"].includes(b.action)) {
+    return Response.json({ error: "Needs id and action: accept | decline" }, { status: 400 });
+  }
+  const proposal = await db.roadmapProposal.findUnique({ where: { id: b.id } });
+  if (!proposal || proposal.studentId !== user.id) return Response.json({ error: "Plan not found" }, { status: 404 });
+  if (proposal.status !== "pending") return Response.json({ error: `That plan was already ${proposal.status}` }, { status: 409 });
+
+  if (b.action === "decline") {
+    const updated = await db.roadmapProposal.update({
+      where: { id: proposal.id }, data: { status: "declined", respondedAt: new Date() },
+      include: { counselor: { select: { id: true, name: true, avatarHue: true } }, student: { select: { id: true, name: true, avatarHue: true } } },
+    });
+    await notify(proposal.counselorId, "plan", `${user.name} passed on “${proposal.title}”`, "No reason needed — they own the road. You can propose a different plan anytime.", "roster");
+    return Response.json({ plan: serialize(updated) });
+  }
+
+  // ACCEPT — merge into the student's roadmap as fresh open items.
+  const tpl = planTemplate(proposal.templateId);
+  if (!tpl) return Response.json({ error: "This template no longer exists" }, { status: 410 });
+  const keys = templateQuarterKeys(tpl);
+  const incoming = parse<{ q: string; label: string; items: { label: string; tag: string }[] }[]>(proposal.payload, []);
+
+  const existing = await db.roadmap.findFirst({ where: { userId: user.id }, orderBy: { updatedAt: "desc" } });
+  const quarters = existing ? parse<any[]>(existing.quarters, []) : [];
+  const stamp = Date.now();
+  incoming.forEach((tq, i) => {
+    const qKey = keys[i] ?? `plan-${stamp}-${i}`;
+    const freshItems = (tq.items ?? []).map((it, j) => ({
+      id: `p${stamp}${i}${j}`, label: it.label, done: false, tag: it.tag || "prep",
+    }));
+    const match = quarters.find((q: any) => q.q === qKey);
+    if (match) {
+      match.items = [...(match.items ?? []), ...freshItems];
+    } else {
+      quarters.push({ q: qKey, label: tq.label, items: freshItems });
+    }
+  });
+  quarters.sort((a: any, b: any) => a.q.localeCompare(b.q));
+
+  const roadmap = existing
+    ? await db.roadmap.update({ where: { id: existing.id }, data: { quarters: JSON.stringify(quarters) } })
+    : await db.roadmap.create({ data: { userId: user.id, title: "My road", goal: "", quarters: JSON.stringify(quarters) } });
+
+  const updated = await db.roadmapProposal.update({
+    where: { id: proposal.id }, data: { status: "accepted", respondedAt: new Date() },
+    include: { counselor: { select: { id: true, name: true, avatarHue: true } }, student: { select: { id: true, name: true, avatarHue: true } } },
+  });
+  const added = incoming.reduce((n, q) => n + (q.items?.length ?? 0), 0);
+  await notify(proposal.counselorId, "plan", `${user.name} added your “${proposal.title}” plan`, `${added} milestone${added === 1 ? "" : "s"} imported into their roadmap as open items.`, "roster");
+  return Response.json({ plan: serialize(updated), roadmapId: roadmap.id, added });
+}
+
+/** DELETE (counselor): retract a pending proposal. */
+export async function DELETE(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const proposal = await db.roadmapProposal.findUnique({ where: { id: b.id } });
+  if (!proposal || proposal.counselorId !== user.id) return Response.json({ error: "Plan not found or not yours" }, { status: 404 });
+  if (proposal.status !== "pending") return Response.json({ error: "Only pending plans can be retracted" }, { status: 409 });
+  await db.roadmapProposal.delete({ where: { id: proposal.id } });
+  return Response.json({ ok: true });
+}

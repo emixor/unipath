@@ -58,6 +58,10 @@ export function MessagesView() {
       setConvs((cs) => cs?.map((c) => (c.other.id === otherId ? { ...c, unread: 0 } : c)) ?? null);
       // socket room join
       socketRef.current?.emit("chat:join", { room: convKey(user!.id, otherId) });
+      // A deep link (nudge "say hello", roommate intro) can create the
+      // conversation server-side AFTER the list request already resolved —
+      // refetch so the list shows it and the header gets the real name.
+      loadConvs();
     } finally { setLoadingThread(false); }
   };
 

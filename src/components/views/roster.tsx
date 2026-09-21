@@ -12,11 +12,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { buildIcs, downloadIcs } from "@/lib/ics";
+import { PLAN_TEMPLATES } from "@/lib/plan-templates";
 import type { RosterData, RosterStudent } from "@/lib/types";
 import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
-  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw,
+  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw, Route,
 } from "lucide-react";
 
 /**
@@ -101,9 +102,9 @@ function annotatedSegments(text: string, annotations: Annotation[]) {
   return accepted;
 }
 
-function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, expanded, onToggle }: {
+function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onReview, expanded, onToggle }: {
   s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
-  onNote: () => void; onAssign: () => void; onRetract: (taskId: string, studentName: string) => void;
+  onNote: () => void; onAssign: () => void; onPlan: () => void; onRetract: (taskId: string, studentName: string) => void;
   onReview: (round: ReviewRound) => void;
   expanded: boolean; onToggle: () => void;
 }) {
@@ -140,6 +141,11 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, exp
         {s.reviews.some((r) => r.status === "requested") && (
           <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-2 py-1" title="A shared draft is waiting for your review">
             <MailOpen size={11} /> draft
+          </span>
+        )}
+        {s.plans?.some((p) => p.status === "pending") && (
+          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-primary bg-primary/10 rounded-full px-2 py-1" title="A roadmap plan is waiting for their decision">
+            <Route size={11} /> plan
           </span>
         )}
         <ChevronDown size={16} className={cn("text-muted-foreground shrink-0 transition-transform mt-1.5", expanded && "rotate-180")} aria-hidden="true" />
@@ -268,6 +274,26 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, exp
             </div>
           )}
 
+          {/* roadmap plans — proposed by you (or another counselor), pending their OK */}
+          {s.plans && s.plans.length > 0 && (
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Roadmap plans · they decide</div>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto grabbing-scroll pr-1">
+                {s.plans.map((p) => (
+                  <div key={p.id} className={cn("flex items-center gap-2 text-[12.5px] border rounded-lg px-2.5 py-2 bg-card", p.status === "pending" ? "border-primary/45 bg-primary/4" : "hairline opacity-75")}>
+                    <Route size={12} className={cn("shrink-0", p.status === "pending" ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+                    <span className="font-medium truncate flex-1" title={p.title}>{p.title}</span>
+                    {!p.mine && <span className="text-[10px] text-muted-foreground shrink-0">by another counselor</span>}
+                    <span className={cn("text-[10px] shrink-0 uppercase tracking-wide font-semibold",
+                      p.status === "pending" ? "text-primary" : p.status === "accepted" ? "text-accent" : "text-muted-foreground")}>
+                      {p.status === "pending" ? "awaiting their OK" : p.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* notes */}
           <div>
             <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Your session notes · private to you</div>
@@ -305,6 +331,9 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, exp
         <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onAssign}>
           <ListTodo size={13} /> Assign task
         </Button>
+        <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onPlan} title="Propose a structured quarter plan — they accept before anything touches their roadmap">
+          <Route size={13} /> Share plan
+        </Button>
         <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={onToggle} aria-expanded={expanded}>
           {expanded ? "Collapse" : "Details"}
           <ChevronDown size={13} className={cn("transition-transform", expanded && "rotate-180")} />
@@ -336,6 +365,12 @@ export function RosterView() {
   const [taskEst, setTaskEst] = useState("");
   const [taskApp, setTaskApp] = useState("");
   const [savingTask, setSavingTask] = useState(false);
+
+  // share roadmap plan dialog — template catalog + optional note
+  const [planFor, setPlanFor] = useState<RosterStudent | null>(null);
+  const [planTpl, setPlanTpl] = useState("");
+  const [planMsg, setPlanMsg] = useState("");
+  const [savingPlan, setSavingPlan] = useState(false);
 
   // review draft dialog — read the shared text, answer with a structured review
   const [reviewFor, setReviewFor] = useState<{ round: ReviewRound; student: RosterStudent } | null>(null);
@@ -438,6 +473,20 @@ export function RosterView() {
     } catch (e: any) {
       toast({ title: "Could not retract", body: e.message, variant: "error" });
     }
+  };
+
+  const sharePlan = async () => {
+    if (!planFor || !planTpl) return;
+    setSavingPlan(true);
+    try {
+      const tpl = PLAN_TEMPLATES.find((t) => t.id === planTpl)!;
+      await api("/api/roadmap-proposals", { method: "POST", body: { studentId: planFor.student.id, templateId: planTpl, message: planMsg } });
+      setPlanFor(null); setPlanTpl(""); setPlanMsg("");
+      await load();
+      toast({ title: "Plan shared", body: `${planFor.student.name} will find “${tpl.name}” on their Roadmap — their roadmap only changes if they accept it.`, variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not share plan", body: e.message, variant: "error" });
+    } finally { setSavingPlan(false); }
   };
 
   const openReview = (round: ReviewRound, student: RosterStudent) => {
@@ -623,6 +672,7 @@ export function RosterView() {
                   onFlag={(flag) => setFlag(s, flag)}
                   onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
                   onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
+                  onPlan={() => { setPlanFor(s); setPlanTpl(""); setPlanMsg(""); }}
                   onRetract={retractTask}
                   onReview={(round) => openReview(round, s)}
                 />
@@ -709,6 +759,50 @@ export function RosterView() {
             <Button variant="ghost" onClick={() => setAssignFor(null)}>Cancel</Button>
             <Button onClick={assignTask} disabled={!taskTitle.trim() || savingTask}>
               {savingTask ? "Assigning…" : "Assign task"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* share plan dialog — pick a template, add a note, they decide */}
+      <Dialog open={!!planFor} onOpenChange={(o) => !o && setPlanFor(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display">Share a plan — {planFor?.student.name}</DialogTitle>
+            <DialogDescription>
+              A structured quarter plan from the catalog. It lands on their Roadmap as a proposal — nothing touches their roadmap until they accept.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2" role="radiogroup" aria-label="Plan templates">
+            {PLAN_TEMPLATES.map((t) => {
+              const steps = t.quarters.reduce((n, q) => n + q.items.length, 0);
+              const active = planTpl === t.id;
+              return (
+                <button key={t.id} role="radio" aria-checked={active} onClick={() => setPlanTpl(t.id)}
+                  className={cn("w-full text-left rounded-lg border p-3 transition-colors",
+                    active ? "border-primary/60 bg-primary/5" : "hairline hover:bg-secondary/40")}>
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <span className={cn("w-4 h-4 rounded-full border grid place-items-center shrink-0", active ? "border-primary" : "hairline")}>
+                      {active && <span className="w-2 h-2 rounded-full bg-primary" />}
+                    </span>
+                    <span className="font-medium text-[13.5px]">{t.name}</span>
+                    <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground shrink-0">{t.quarters.length} quarter{t.quarters.length === 1 ? "" : "s"} · {steps} steps</span>
+                  </div>
+                  <p className="text-[12px] text-muted-foreground leading-relaxed ml-6">{t.blurb}</p>
+                  <p className="text-[10.5px] text-primary/80 ml-6 mt-0.5 uppercase tracking-wide font-semibold">best for: {t.bestFor}</p>
+                </button>
+              );
+            })}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pl-msg">Why this plan (optional)</Label>
+            <Textarea id="pl-msg" value={planMsg} onChange={(e) => setPlanMsg(e.target.value)} rows={2}
+              placeholder="One or two lines of context — e.g. “agreed in today's session: money first, then final list”." />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPlanFor(null)}>Cancel</Button>
+            <Button onClick={sharePlan} disabled={!planTpl || savingPlan}>
+              {savingPlan ? "Sharing…" : "Share plan"}
             </Button>
           </DialogFooter>
         </DialogContent>

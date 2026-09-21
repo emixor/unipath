@@ -1,19 +1,17 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
+import { FX_TO_USD } from "@/lib/fx";
 
 export const runtime = "nodejs";
 
 /**
  * Decision desk — offers of admission with honest cost math.
  * All comparisons normalize to USD via a clearly-labeled static FX table
- * (self-hosters can adjust). No hidden conversions.
+ * (self-hosters can adjust). No hidden conversions. The same table drives
+ * the client-side home-currency display, so a rate can never disagree
+ * with itself between server math and what the student sees.
  */
-const FX_TO_USD: Record<string, number> = {
-  USD: 1, EUR: 1.09, GBP: 1.27, CAD: 0.74, AUD: 0.66, CHF: 1.12,
-  SGD: 0.75, JPY: 0.0067, CNY: 0.14, INR: 0.012, NGN: 0.00065,
-  AED: 0.27, KRW: 0.00073, SEK: 0.095, NZD: 0.61, ZAR: 0.055,
-};
 const toUSD = (v: number, c: string) => Math.round(v * (FX_TO_USD[c] ?? 1));
 
 async function me(req: NextRequest) { return currentUserFromRequest(req); }
@@ -62,7 +60,22 @@ export async function GET(req: NextRequest) {
   return Response.json({
     offers: list,
     summary: { cheapestId: cheapest?.id ?? null, richestId: richest?.id ?? null, nextDecisionId: nextDecision?.id ?? null },
+    fx: FX_TO_USD,
+    homeCurrency: user.homeCurrency || "",
   });
+}
+
+/** PUT: set the desk's display currency ("" = show USD as computed). */
+export async function PUT(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const cur = typeof b.homeCurrency === "string" ? b.homeCurrency.toUpperCase() : "";
+  if (cur && !(cur in FX_TO_USD)) {
+    return Response.json({ error: `Unsupported currency — published table covers: ${Object.keys(FX_TO_USD).join(", ")}` }, { status: 400 });
+  }
+  await db.user.update({ where: { id: user.id }, data: { homeCurrency: cur } });
+  return Response.json({ homeCurrency: cur });
 }
 
 export async function POST(req: NextRequest) {

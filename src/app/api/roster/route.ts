@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
   });
 
   const studentIds = links.map((l) => l.studentId);
-  const [apps, tasks, docs, checkIns, reviews] = await Promise.all([
+  const [apps, tasks, docs, checkIns, reviews, plans] = await Promise.all([
     db.application.findMany({
       where: { userId: { in: studentIds } },
       include: { university: { select: { id: true, name: true, country: true, slug: true } } },
@@ -60,6 +60,11 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 60,
     }),
+    db.roadmapProposal.findMany({
+      where: { studentId: { in: studentIds } },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+    }),
   ]);
 
   const students = links.map((link) => {
@@ -70,6 +75,8 @@ export async function GET(req: NextRequest) {
     const myChecks = checkIns.filter((c) => c.userId === s.id);
     const myReviews = reviews.filter((r) => r.studentId === s.id);
     const pendingReviews = myReviews.filter((r) => r.status === "requested");
+    const myPlans = plans.filter((p) => p.studentId === s.id);
+    const pendingPlans = myPlans.filter((p) => p.status === "pending");
 
     const upcoming = myApps
       .filter((a) => a.deadline && a.status !== "decision")
@@ -94,6 +101,7 @@ export async function GET(req: NextRequest) {
     const idleDays = s.lastActiveDay ? Math.floor((Date.now() - new Date(s.lastActiveDay + "T12:00:00Z").getTime()) / DAY) : null;
     if (idleDays != null && idleDays >= 4) signals.push(`away for ${idleDays} days`);
     if (pendingReviews.length) signals.push(`${pendingReviews.length} shared draft${pendingReviews.length > 1 ? "s" : ""} awaiting your review`);
+    if (pendingPlans.length) signals.push(`roadmap plan “${pendingPlans[0].title}” waiting for their OK`);
 
     const byStatus: Record<string, number> = {};
     for (const a of myApps) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
@@ -137,6 +145,11 @@ export async function GET(req: NextRequest) {
         id: r.id, docId: r.docId, docName: r.doc.name, requestNote: r.requestNote,
         status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt,
         openNotes: r._count.annotations,
+      })),
+      plans: myPlans.slice(0, 6).map((p) => ({
+        id: p.id, title: p.title, templateId: p.templateId, status: p.status,
+        createdAt: p.createdAt, respondedAt: p.respondedAt,
+        mine: p.counselorId === user.id,
       })),
       applications: myApps.map((a) => ({
         id: a.id, university: a.university.name, program: a.program, status: a.status,

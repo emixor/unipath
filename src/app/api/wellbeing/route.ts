@@ -42,14 +42,27 @@ async function sharedPartners(meId: string) {
     orderBy: { day: "asc" },
     select: { userId: true, day: true, mood: true, energy: true, load: true }, // never notes
   });
-  return others.map((o) => ({
-    id: o.id,
-    name: o.name,
-    avatarHue: o.avatarHue,
-    country: o.country,
-    checkedInToday: trends.some((t) => t.userId === o.id && t.day === dayKey()),
-    trend: trends.filter((t) => t.userId === o.id).map(({ day, mood, energy, load }) => ({ day, mood, energy, load })),
-  }));
+  // Rest-first reading: the last 4 calendar days of a shared strip. Needs at
+  // least 2 check-ins to say anything at all — a single bad day is just a day.
+  // Heavy = mood low OR load high on average. This feeds a gentle "check in on
+  // them" nudge, never a diagnosis, and only from data shared by choice.
+  const recentFloor = daysAgoKey(3);
+  return others.map((o) => {
+    const mine = trends.filter((t) => t.userId === o.id);
+    const recent = mine.filter((t) => t.day >= recentFloor);
+    const avg = (k: "mood" | "energy" | "load") =>
+      recent.length ? recent.reduce((s, t) => s + t[k], 0) / recent.length : 0;
+    const heavy = recent.length >= 2 && (avg("mood") <= 2.5 || avg("load") >= 4);
+    return {
+      id: o.id,
+      name: o.name,
+      avatarHue: o.avatarHue,
+      country: o.country,
+      checkedInToday: mine.some((t) => t.day === dayKey()),
+      heavy,
+      trend: mine.map(({ day, mood, energy, load }) => ({ day, mood, energy, load })),
+    };
+  });
 }
 
 export type Insight = {

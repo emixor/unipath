@@ -6,6 +6,7 @@
  * Demo people, posts and events are fictional but realistic.
  */
 import { PrismaClient } from "@prisma/client";
+import { PLAN_TEMPLATES } from "../src/lib/plan-templates";
 
 const db = new PrismaClient();
 
@@ -141,6 +142,7 @@ async function main() {
   await db.post.deleteMany(); await db.portfolioEntry.deleteMany(); await db.aiSession.deleteMany();
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.docReview.deleteMany(); await db.vaultDoc.deleteMany();
   await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
+  await db.roadmapProposal.deleteMany();
   await db.wellbeingCheckIn.deleteMany();
   await db.counselorNote.deleteMany(); await db.rosterLink.deleteMany(); await db.roommateProfile.deleteMany();
   await db.scholarship.deleteMany();
@@ -524,8 +526,10 @@ NOTES
   for (const c of checkIns) {
     await db.wellbeingCheckIn.create({ data: { userId: amara.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: c.note } });
   }
-  // Olumide's week (mood-shared with Amara via the pact): steadier rhythm, no notes.
-  for (const c of [{ off: 0, mood: 4, energy: 3, load: 3 }, { off: 1, mood: 4, energy: 4, load: 3 }, { off: 2, mood: 3, energy: 3, load: 4 }, { off: 4, mood: 5, energy: 4, load: 2 }, { off: 5, mood: 4, energy: 4, load: 3 }, { off: 6, mood: 4, energy: 3, load: 3 }]) {
+  // Olumide's week (mood-shared with Amara via the pact): started strong,
+  // then a heavy patch these last three days — mood low, load climbing. That's
+  // the honest story the rest-first nudge reads: not crisis, just a stretch.
+  for (const c of [{ off: 0, mood: 2, energy: 2, load: 4 }, { off: 1, mood: 2, energy: 3, load: 5 }, { off: 2, mood: 3, energy: 3, load: 4 }, { off: 4, mood: 5, energy: 4, load: 2 }, { off: 5, mood: 4, energy: 4, load: 3 }, { off: 6, mood: 4, energy: 3, load: 3 }]) {
     await db.wellbeingCheckIn.create({ data: { userId: olumide.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: "" } });
   }
   await db.badge.create({ data: { userId: amara.id, code: "onboarded", earnedAt: new Date(now - 20 * day) } });
@@ -637,6 +641,28 @@ What I ask of the committee is a reading of my trajectory, not my start: a stron
     for (const n of r.notes) {
       await db.counselorNote.create({ data: { linkId: link.id, body: n.body, pinned: !!n.pinned, createdAt: new Date(now0 - n.daysAgo * 86400000) } });
     }
+  }
+
+  // ——— Counselor roadmap plan: Sophie proposes the final-stretch plan to
+  // Amara after their session — PENDING, so the student-side banner and the
+  // desk's "plan" chip + signal all have something true to show.
+  {
+    const tpl = PLAN_TEMPLATES.find((t) => t.id === "final-stretch")!;
+    await db.roadmapProposal.create({
+      data: {
+        counselorId: sophie.id, studentId: amara.id,
+        templateId: tpl.id, title: tpl.name,
+        message: "From today's session: three deadlines inside two weeks, so let's run the whole final stretch as one plan. Import it and reorder anything — it's a checklist, not a contract.",
+        payload: JSON.stringify(tpl.quarters.map((q) => ({ q: q.q, label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) }))),
+        createdAt: new Date(now0 - 3 * 3600000),
+      },
+    });
+    await db.notification.create({ data: {
+      userId: amara.id, kind: "plan",
+      title: "Sophie Laurent shared a plan: Final stretch — 8 weeks to deadline",
+      body: "It's waiting on your Roadmap — read the steps, then add it to your road or pass. Your roadmap only changes if you accept.",
+      ref: "roadmap", read: false,
+    } });
   }
 
   // ——— Draft review handoff: a finished round on Amara's essay + one pending ———

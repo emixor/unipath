@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
+import { FX_TO_USD, fromUSD, rateLine } from "@/lib/fx";
 import { PageBanner, EmptyState, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,7 @@ import { Stat } from "@/components/ui-extra";
 import { cn } from "@/lib/utils";
 import {
   GraduationCap, Plus, Trash2, Landmark, Check, X as XIcon, Hourglass,
-  ShieldCheck, Table2, Handshake, AlertCircle, GitCompareArrows, X,
+  ShieldCheck, Table2, Handshake, AlertCircle, GitCompareArrows, X, Coins,
 } from "lucide-react";
 
 type Offer = {
@@ -30,7 +31,7 @@ type Summary = { cheapestId: string | null; richestId: string | null; nextDecisi
 type UniOption = { id: string; name: string; country: string; currency: string; tuitionIntl: number; livingCost: number };
 type ParsedOffer = { parsed: Record<string, any>; found: string[]; missing: string[]; engine: string; note: string };
 
-const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "SGD", "JPY", "CNY", "INR", "NGN", "AED", "KRW", "SEK", "NZD", "ZAR"];
+const CURRENCIES = Object.keys(FX_TO_USD);
 
 const DECISIONS: { id: string; label: string; style: string }[] = [
   { id: "pending", label: "Holding", style: "bg-secondary text-secondary-foreground" },
@@ -47,6 +48,9 @@ export function OffersView() {
   const [unis, setUnis] = useState<UniOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // home-currency display — "" = USD as computed; set = convert for display
+  const [homeCur, setHomeCur] = useState<string>("");
+  const [curBusy, setCurBusy] = useState(false);
 
   // letter-import tab — paste, parse, confirm; the student stays the judge
   const [tab, setTab] = useState<"manual" | "letter">("manual");
@@ -66,12 +70,33 @@ export function OffersView() {
   };
   const [form, setForm] = useState(empty);
 
-  const load = () => api<{ offers: Offer[]; summary: Summary }>("/api/offers").then((r) => {
+  const load = () => api<{ offers: Offer[]; summary: Summary; homeCurrency?: string }>("/api/offers").then((r) => {
     setOffers(r.offers); setSummary(r.summary);
+    if (r.homeCurrency !== undefined) setHomeCur(r.homeCurrency);
     setCompareIds((ids) => ids.filter((id) => r.offers.some((o) => o.id === id))); // prune removed offers
     setCompareOpen((open) => open && r.offers.length >= 2);
   });
   useEffect(() => { load(); }, []);
+
+  const setHomeCurrency = async (cur: string) => {
+    setCurBusy(true);
+    const prev = homeCur;
+    setHomeCur(cur); // optimistic
+    try {
+      await api("/api/offers", { method: "PUT", body: { homeCurrency: cur } });
+      toast({
+        title: cur ? `Totals now read in ${cur}` : "Totals back in USD",
+        body: cur ? `${rateLine(cur)} — the published static rate, so treat it as a ballpark. Your university's invoice is the truth.` : undefined,
+        variant: "success",
+      });
+    } catch (e: any) {
+      setHomeCur(prev);
+      toast({ title: "Could not change currency", body: e.message, variant: "error" });
+    } finally { setCurBusy(false); }
+  };
+
+  /** USD → display currency. Returns null when no conversion is active. */
+  const conv = (usd: number): number | null => (homeCur && homeCur !== "USD" ? fromUSD(usd, homeCur) : null);
 
   const openAdd = () => {
     setForm(empty); setAddOpen(true); setTab("manual"); setLetter(""); setParsed(null);
@@ -210,9 +235,23 @@ export function OffersView() {
         <div className="flex flex-wrap items-center gap-2 mt-4">
           <Button onClick={openAdd}><Plus size={14} className="mr-1.5" /> Add an offer</Button>
           {offers.length > 0 && (
-            <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
-              <AlertCircle size={11} /> FX rates are approximations — always confirm with the university's own invoice.
-            </span>
+            <div className="flex items-center gap-2">
+              <Select value={homeCur || "USD"} onValueChange={(v) => setHomeCurrency(v === "USD" ? "" : v)} disabled={curBusy}>
+                <SelectTrigger className="h-9 w-[210px] text-[12.5px]" aria-label="Show net totals in">
+                  <Coins size={13} className="text-muted-foreground shrink-0" />
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="USD">Totals in USD (as computed)</SelectItem>
+                  {CURRENCIES.filter((c) => c !== "USD").map((c) => (
+                    <SelectItem key={c} value={c}>Convert totals to {c}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
+                <AlertCircle size={11} /> FX rates are approximations — always confirm with the university's own invoice.
+              </span>
+            </div>
           )}
         </div>
       </PageBanner>
@@ -229,7 +268,7 @@ export function OffersView() {
           {/* summary strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
             <Stat value={offers.length} label={offers.length === 1 ? "offer on the desk" : "offers on the desk"} />
-            <Stat value={cheapest ? fmtMoney(cheapest.computed.netFourYearUSD) : "—"}
+            <Stat value={cheapest ? (conv(cheapest.computed.netFourYearUSD) !== null ? fmtMoney(conv(cheapest.computed.netFourYearUSD)!, homeCur) : fmtMoney(cheapest.computed.netFourYearUSD)) : "—"}
               label={cheapest ? `lowest 4-yr net · ${cheapest.university?.name}` : "lowest 4-yr net"} accent={!!cheapest} />
             <Stat value={richest ? fmtMoney(Math.max(0, richest.computed.grossYear1USD - richest.computed.netYear1USD)) : "—"}
               label={richest ? `largest award · ${richest.university?.name}` : "largest award"} />
@@ -294,16 +333,35 @@ export function OffersView() {
                         </span>
                       </div>
                       <div className="flex justify-between px-3.5 py-2 bg-primary/5">
-                        <span className="font-medium">Net yr 1 (USD)</span>
-                        <span className="font-semibold tabular-nums text-primary">{fmtMoney(o.computed.netYear1USD)}</span>
+                        <span className="font-medium">Net yr 1{homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}</span>
+                        <span className="text-right">
+                          <span className="font-semibold tabular-nums text-primary block">
+                            {conv(o.computed.netYear1USD) !== null ? fmtMoney(conv(o.computed.netYear1USD)!, homeCur) : fmtMoney(o.computed.netYear1USD)}
+                          </span>
+                          {conv(o.computed.netYear1USD) !== null && (
+                            <span className="text-[10.5px] text-muted-foreground tabular-nums">≈ {fmtMoney(o.computed.netYear1USD)} original</span>
+                          )}
+                        </span>
                       </div>
                       <div className="flex justify-between px-3.5 py-2">
-                        <span className="text-muted-foreground">4-year net (USD)</span>
-                        <span className="font-semibold tabular-nums">{fmtMoney(o.computed.netFourYearUSD)}</span>
+                        <span className="text-muted-foreground">4-year net{homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}</span>
+                        <span className="text-right">
+                          <span className="font-semibold tabular-nums block">
+                            {conv(o.computed.netFourYearUSD) !== null ? fmtMoney(conv(o.computed.netFourYearUSD)!, homeCur) : fmtMoney(o.computed.netFourYearUSD)}
+                          </span>
+                          {conv(o.computed.netFourYearUSD) !== null && (
+                            <span className="text-[10.5px] text-muted-foreground tabular-nums">≈ {fmtMoney(o.computed.netFourYearUSD)} original</span>
+                          )}
+                        </span>
                       </div>
                       <div className="flex justify-between px-3.5 py-2">
-                        <span className="text-muted-foreground inline-flex items-center gap-1"><ShieldCheck size={12} /> visa funds to show</span>
-                        <span className="font-medium tabular-nums">≈ {fmtMoney(o.computed.visaFundsUSD)}</span>
+                        <span className="text-muted-foreground inline-flex items-center gap-1 whitespace-nowrap"><ShieldCheck size={12} /> visa funds to show</span>
+                        <span className="text-right">
+                          <span className="font-medium tabular-nums block">≈ {conv(o.computed.visaFundsUSD) !== null ? fmtMoney(conv(o.computed.visaFundsUSD)!, homeCur) : fmtMoney(o.computed.visaFundsUSD)}</span>
+                          {conv(o.computed.visaFundsUSD) !== null && (
+                            <span className="text-[10.5px] text-muted-foreground tabular-nums">≈ {fmtMoney(o.computed.visaFundsUSD)} original</span>
+                          )}
+                        </span>
                       </div>
                     </div>
 
@@ -349,7 +407,10 @@ export function OffersView() {
           {offers.length >= 2 && (
             <section aria-label="Side-by-side comparison" className="mb-10">
               <h2 className="font-display text-xl font-semibold mb-1 flex items-center gap-2"><Table2 size={17} className="text-primary" /> Side by side</h2>
-              <p className="text-xs text-muted-foreground mb-4">Best value in each row is tinted — it means lowest cost, not best school.</p>
+              <p className="text-xs text-muted-foreground mb-4">
+                Best value in each row is tinted — it means lowest cost, not best school.
+                {homeCur && homeCur !== "USD" && <> Converted at the published static rate ({rateLine(homeCur)}); min/max tints are identical in any currency.</>}
+              </p>
               <div className="rounded-xl border hairline bg-card overflow-x-auto">
                 <table className="w-full text-[13px] min-w-[560px]">
                   <thead>
@@ -365,10 +426,10 @@ export function OffersView() {
                   </thead>
                   <tbody className="divide-y hairline">
                     {([
-                      { label: "Net yr 1 (USD)", get: (o: Offer) => o.computed.netYear1USD, fmt: (v: number) => fmtMoney(v), best: "min" },
-                      { label: "4-year net (USD)", get: (o: Offer) => o.computed.netFourYearUSD, fmt: (v: number) => fmtMoney(v), best: "min" },
-                      { label: "Award (yr 1, USD)", get: (o: Offer) => Math.round(o.computed.grossYear1USD - o.computed.netYear1USD), fmt: (v: number) => (v > 0 ? fmtMoney(v) : "—"), best: "max" },
-                      { label: "Visa funds (USD)", get: (o: Offer) => o.computed.visaFundsUSD, fmt: (v: number) => `≈ ${fmtMoney(v)}`, best: "min" },
+                      { label: `Net yr 1${homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}`, get: (o: Offer) => o.computed.netYear1USD, fmt: (v: number) => (conv(v) !== null ? fmtMoney(conv(v)!, homeCur) : fmtMoney(v)), best: "min" },
+                      { label: `4-year net${homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}`, get: (o: Offer) => o.computed.netFourYearUSD, fmt: (v: number) => (conv(v) !== null ? fmtMoney(conv(v)!, homeCur) : fmtMoney(v)), best: "min" },
+                      { label: `Award (yr 1${homeCur && homeCur !== "USD" ? `, ${homeCur}` : ", USD"})`, get: (o: Offer) => Math.round(o.computed.grossYear1USD - o.computed.netYear1USD), fmt: (v: number) => (v > 0 ? (conv(v) !== null ? fmtMoney(conv(v)!, homeCur) : fmtMoney(v)) : "—"), best: "max" },
+                      { label: `Visa funds${homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}`, get: (o: Offer) => o.computed.visaFundsUSD, fmt: (v: number) => `≈ ${conv(v) !== null ? fmtMoney(conv(v)!, homeCur) : fmtMoney(v)}`, best: "min" },
                       { label: "Renewable money", get: (o: Offer) => (o.scholarshipRenewable && o.scholarshipAmount > 0 ? 1 : 0), fmt: (v: number) => (v ? "yes" : "no"), best: "max" },
                       { label: "Conditional", get: (o: Offer) => (o.conditional ? 1 : 0), fmt: (v: number) => (v ? "yes" : "no"), best: "min" },
                     ] as const).map((row) => {
@@ -426,7 +487,7 @@ export function OffersView() {
 
       {/* head-to-head compare dialog */}
       {compareOpen && compareOffers.length >= 2 && (
-        <CompareDialog offers={compareOffers} onClose={() => setCompareOpen(false)} go={go} />
+        <CompareDialog offers={compareOffers} onClose={() => setCompareOpen(false)} go={go} homeCur={homeCur} />
       )}
 
       {/* add-offer dialog */}
@@ -572,7 +633,10 @@ export function OffersView() {
  * Number rows highlight the best value with the same tint language as the
  * static side-by-side table (primary = lowest cost, accent = largest award).
  */
-function CompareDialog({ offers, onClose, go }: { offers: Offer[]; onClose: () => void; go: (view: any, params?: Record<string, string>) => void }) {
+function CompareDialog({ offers, onClose, go, homeCur }: { offers: Offer[]; onClose: () => void; go: (view: any, params?: Record<string, string>) => void; homeCur: string }) {
+  const active = homeCur && homeCur !== "USD";
+  const conv = (usd: number): number | null => (active ? fromUSD(usd, homeCur) : null);
+  const show = (usd: number) => (conv(usd) !== null ? fmtMoney(conv(usd)!, homeCur) : fmtMoney(usd));
   const rows: {
     label: string;
     get: (o: Offer) => string;
@@ -592,9 +656,9 @@ function CompareDialog({ offers, onClose, go }: { offers: Offer[]; onClose: () =
       sub: (o) => (o.scholarshipAmount > 0 ? `${o.scholarshipName || "Award"} · ${o.scholarshipRenewable ? "renewable / yr" : "one-time"}` : null),
       num: { get: (o) => Math.round(o.computed.grossYear1USD - o.computed.netYear1USD), best: "max" },
     },
-    { label: "Net year 1 (USD)", get: (o) => fmtMoney(o.computed.netYear1USD), num: { get: (o) => o.computed.netYear1USD, best: "min" } },
-    { label: "4-year net (USD)", get: (o) => fmtMoney(o.computed.netFourYearUSD), num: { get: (o) => o.computed.netFourYearUSD, best: "min" } },
-    { label: "Visa funds to show", get: (o) => `≈ ${fmtMoney(o.computed.visaFundsUSD)}`, num: { get: (o) => o.computed.visaFundsUSD, best: "min" } },
+    { label: active ? `Net year 1 (${homeCur})` : "Net year 1 (USD)", get: (o) => show(o.computed.netYear1USD), sub: (o) => (conv(o.computed.netYear1USD) !== null ? `≈ ${fmtMoney(o.computed.netYear1USD)} original` : null), num: { get: (o) => o.computed.netYear1USD, best: "min" } },
+    { label: active ? `4-year net (${homeCur})` : "4-year net (USD)", get: (o) => show(o.computed.netFourYearUSD), sub: (o) => (conv(o.computed.netFourYearUSD) !== null ? `≈ ${fmtMoney(o.computed.netFourYearUSD)} original` : null), num: { get: (o) => o.computed.netFourYearUSD, best: "min" } },
+    { label: "Visa funds to show", get: (o) => `≈ ${show(o.computed.visaFundsUSD)}`, num: { get: (o) => o.computed.visaFundsUSD, best: "min" } },
     { label: "Conditional", get: (o) => (o.conditional ? "yes — read the letter carefully" : "unconditional") },
     { label: "Notes", get: (o) => (o.notes ? o.notes.split("\n")[0] : "—") },
   ];
@@ -657,7 +721,7 @@ function CompareDialog({ offers, onClose, go }: { offers: Offer[]; onClose: () =
         </div>
 
         <div className="px-6 py-3.5 border-t hairline flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><AlertCircle size={11} /> FX conversions are approximations from the published rate table — confirm with each university's own invoice.</span>
+          <span className="inline-flex items-center gap-1.5"><AlertCircle size={11} /> {active ? `Conversions use the published static rate (${rateLine(homeCur)}) — confirm with each university's own invoice.` : "FX conversions are approximations from the published rate table — confirm with each university's own invoice."}</span>
           <span className="inline-flex items-center gap-1.5"><ShieldCheck size={11} /> visa funds = the number a consulate wants to see, not what you'll spend.</span>
         </div>
       </div>

@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import {
   Sun, BatteryCharging, Layers, HeartPulse, NotebookPen, Scale, TrendingUp,
-  Wind, Compass, Info, CheckCircle2, ArrowRight, EyeOff, Users, XCircle, Handshake,
+  Wind, Compass, Info, CheckCircle2, ArrowRight, EyeOff, Users, XCircle, Handshake, Coffee,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +18,7 @@ type Insight = { kind: "pace" | "rebalance" | "rest" | "momentum" | "drift" | "n
 type SharedPartner = {
   id: string; name: string; avatarHue: number; country: string;
   checkedInToday: boolean;
+  heavy: boolean; // last-4-day reading: mood low or load high — a nudge prompt, never a diagnosis
   trend: { day: string; mood: number; energy: number; load: number }[];
 };
 type Wellbeing = {
@@ -432,6 +433,7 @@ export function WellbeingView() {
  * as the user's own 14-day rhythm, compacted; numbers only, never notes.
  */
 function PartnerRhythmCard({ partner, today }: { partner: SharedPartner; today: string }) {
+  const { go } = useApp();
   const days = useMemo(() => {
     const cols: string[] = [];
     for (let i = 6; i >= 0; i--) {
@@ -484,6 +486,24 @@ function PartnerRhythmCard({ partner, today }: { partner: SharedPartner; today: 
           })}
         </div>
       ))}
+
+      {partner.heavy && (
+        <div className="rest-nudge mt-3.5 rounded-lg border border-accent/35 bg-accent/[0.06] p-3.5" role="status">
+          <div className="flex items-start gap-2.5">
+            <Coffee size={15} className="text-accent shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] leading-relaxed">
+                <b className="font-semibold">{partner.name.split(" ")[0]}'s last few days read heavy.</b> A short “how are you?” costs nothing and lands better than advice — no fixing required, just company.
+              </p>
+              <p className="text-[10.5px] text-muted-foreground mt-1">Reading the dots they share by choice — mood low or load high on average over the last few days. Not a diagnosis.</p>
+            </div>
+            <Button size="sm" variant="outline" className="shrink-0 border-accent/50 text-accent hover:bg-accent/10"
+              onClick={() => go("messages", { with: partner.id })}>
+              <ArrowRight size={12} className="mr-1" /> Say hello
+            </Button>
+          </div>
+        </div>
+      )}
 
       <p className="text-[11px] text-muted-foreground mt-3 pt-2.5 border-t hairline leading-relaxed">
         Numbers only — {partner.name.split(" ")[0]}'s notes are their own. If the strip looks heavy for days, ask how they're doing. That's what this is for.

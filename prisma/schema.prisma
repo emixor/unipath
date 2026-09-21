@@ -40,6 +40,7 @@ model User {
   mentor           Boolean            @default(false) // offers mentorship
   slots            String             @default("[]") // JSON [{when, note}]
   moodSharing      Boolean            @default(false) // consent: share 7-day mood/energy/load trend (never notes) with active pact partners
+  homeCurrency     String             @default("") // Decision Desk display currency; "" = show offer/USD as computed
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
   sessions         Session[]
@@ -74,6 +75,8 @@ model User {
   reviewsGiven     DocReview[]        @relation("docReviewsCounselor")
   annotations      DocAnnotation[]    @relation("docAnnotations")
   roommateProfile  RoommateProfile?
+  plansReceived    RoadmapProposal[]  @relation("planStudent")
+  plansGiven       RoadmapProposal[]  @relation("planCounselor")
 }
 
 model Session {
@@ -359,6 +362,27 @@ model Roadmap {
   quarters   String   @default("[]") // JSON [{q, label, items:[{id,label,done,tag}]}]
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+}
+
+// Counselor-suggested roadmap plans. The counselor proposes a structured
+// quarter plan; the student stays editor-in-chief — nothing touches their
+// roadmap until THEY accept. Payload is the template minus ids/done flags.
+model RoadmapProposal {
+  id          String    @id @default(cuid())
+  counselorId String
+  counselor   User      @relation("planCounselor", fields: [counselorId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User      @relation("planStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  templateId  String
+  title       String
+  message     String    @default("") // optional personal note from the counselor
+  payload     String    @default("[]") // JSON [{q:"", label, items:[{label, tag}]}]
+  status      String    @default("pending") // pending | accepted | declined
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([studentId, status])
 }
 
 model AiSession {
