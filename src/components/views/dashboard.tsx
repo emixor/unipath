@@ -6,12 +6,13 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2 } from "lucide-react";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake } from "lucide-react";
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
   urgent: { id: string; name: string; program: string; deadline: string; days: number }[];
   deadlineAlert: { count: number; window: number; order: { name: string; deadline: string }[] } | null;
+  offerNudge: { university: string; decideBy: string | null } | null;
   tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number }[]; overdue: number; today: number; totalOpen: number };
   roadmap: { title: string; quarters: { q: string; label: string; items: { id: string; label: string; done: boolean; tag: string }[] }[]; targetDate: string; goal: string } | null;
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
@@ -79,16 +80,32 @@ export function DashboardView() {
             <AlertTriangle size={19} className="text-accent mt-0.5 shrink-0" />
             <div>
               <h2 className="font-display font-semibold text-lg">{d.deadlineAlert.count} deadlines in the next {d.deadlineAlert.window} days — here's the order that matters</h2>
-              <ol className="mt-2.5 space-y-1.5 text-sm">
+              <ol className="mt-3 divide-y hairline">
                 {d.deadlineAlert.order.map((o, i) => (
-                  <li key={o.name} className="flex items-baseline gap-2.5">
-                    <span className="font-display font-semibold text-accent w-4">{i + 1}.</span>
-                    <span className="font-medium">{o.name}</span>
-                    <span className="text-muted-foreground text-xs">— {fmtDate(o.deadline)} · rank by reversibility, batch the essays</span>
+                  <li key={o.name} className="flex items-baseline gap-3 py-2">
+                    <span className="font-display text-xl font-semibold text-accent/90 leading-none tabular-nums w-6 text-right">{i + 1}</span>
+                    <div className="min-w-0">
+                      <span className="font-medium text-sm">{o.name}</span>
+                      <span className="text-muted-foreground text-xs"> — {fmtDate(o.deadline)} · rank by reversibility, batch the essays</span>
+                    </div>
                   </li>
                 ))}
               </ol>
               <Button size="sm" variant="outline" className="mt-3.5" onClick={() => go("applications")}>Open Command Center <ArrowRight size={13} className="ml-1" /></Button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ——— Decision desk nudge ——— */}
+      {d.offerNudge && (
+        <section className="rounded-xl border border-primary/40 bg-primary/5 p-5 animate-rise">
+          <div className="flex items-start gap-3">
+            <Handshake size={19} className="text-primary mt-0.5 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <h2 className="font-display font-semibold text-lg">An offer from {d.offerNudge.university} is waiting on your decision{d.offerNudge.decideBy ? ` — by ${fmtDate(d.offerNudge.decideBy)}` : ""}</h2>
+              <p className="text-sm text-muted-foreground mt-1">Put it next to the others on the Decision Desk — net costs, renewable money, and the funds you'd show a consulate, all in one table.</p>
+              <Button size="sm" variant="outline" className="mt-3.5" onClick={() => go("offers")}>Open Decision Desk <ArrowRight size={13} className="ml-1" /></Button>
             </div>
           </div>
         </section>

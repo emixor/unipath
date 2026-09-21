@@ -13,13 +13,14 @@ import { cn } from "@/lib/utils";
 import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
-  Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X,
+  Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake,
 } from "lucide-react";
 
 const NAV: { section: string; items: { view: string; label: string; icon: any }[] }[] = [
   { section: "Path", items: [
     { view: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { view: "applications", label: "Command Center", icon: KanbanSquare },
+    { view: "offers", label: "Decision Desk", icon: Handshake },
     { view: "roadmap", label: "Roadmap", icon: Route },
     { view: "counselor", label: "AI Counselor", icon: Sparkles },
     { view: "documents", label: "Document Vault", icon: FileLock2 },
@@ -121,7 +122,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* mobile nav */}
       <Sheet open={mobileNav} onOpenChange={setMobileNav}>
-        <SheetContent side="left" className="p-0 w-64 [&>button]:hidden">
+        <SheetContent side="left" className="p-0 w-64 [&>button]:hidden" aria-describedby={undefined}>
+          <SheetHeader className="sr-only">
+            <SheetTitle>UniPath navigation</SheetTitle>
+          </SheetHeader>
           {navBody}
         </SheetContent>
       </Sheet>
@@ -228,7 +232,7 @@ function NotificationsDrawer() {
 
   return (
     <Sheet open={notifOpen} onOpenChange={setNotifOpen}>
-      <SheetContent side="right" className="w-full sm:w-[400px] p-0 flex flex-col">
+      <SheetContent side="right" className="w-full sm:w-[400px] p-0 flex flex-col" aria-describedby={undefined}>
         <SheetHeader className="p-4 border-b hairline flex-row items-center justify-between space-y-0">
           <SheetTitle className="font-display text-lg">Notifications</SheetTitle>
           <div className="flex gap-1.5">

@@ -17,6 +17,7 @@ import { DocumentsView } from "@/components/views/documents";
 import { RoadmapView } from "@/components/views/roadmap";
 import { CounselorView } from "@/components/views/counselor";
 import { PortfolioView } from "@/components/views/portfolio";
+import { OffersView } from "@/components/views/offers";
 import { CommunityView } from "@/components/views/community";
 import { PeopleView } from "@/components/views/people";
 import { MessagesView } from "@/components/views/messages";
@@ -73,6 +74,7 @@ export function UniPath() {
       case "shortlist": return <ShortlistView />;
       case "scholarships": return <ScholarshipsView />;
       case "applications": return <ApplicationsView />;
+      case "offers": return <OffersView />;
       case "documents": return <DocumentsView />;
       case "roadmap": return <RoadmapView />;
       case "counselor": return <CounselorView />;

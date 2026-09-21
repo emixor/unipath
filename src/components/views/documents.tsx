@@ -9,9 +9,28 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, Pencil } from "lucide-react";
+import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2 } from "lucide-react";
 
 type Doc = { id: string; name: string; kind: string; content: string; versions: number; updatedAt: string };
+type DocVersion = { content: string; savedAt: string; words: number };
+
+// Offline draft mirror — the $50-phone guarantee: if the connection drops
+// mid-sentence, the unsaved text survives a reload and is offered back.
+const DRAFT_KEY = "unipath.vault.drafts.v1";
+type DraftMirror = Record<string, { content: string; ts: number }>;
+const readDrafts = (): DraftMirror => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}"); } catch { return {}; } };
+const writeDraft = (id: string, content: string) => {
+  try { const all = readDrafts(); all[id] = { content, ts: Date.now() }; localStorage.setItem(DRAFT_KEY, JSON.stringify(all)); } catch { /* storage full — autosave still applies */ } };
+const clearDraft = (id: string) => {
+  try { const all = readDrafts(); delete all[id]; localStorage.setItem(DRAFT_KEY, JSON.stringify(all)); } catch { /* noop */ } };
+
+const ago = (iso: string) => {
+  const s = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return `just now`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+};
 
 const KINDS = [
   { id: "essay", label: "Essay", icon: FileText },
@@ -32,6 +51,37 @@ export function DocumentsView() {
   const [savedAt, setSavedAt] = useState<string>("");
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState(""); const [newKind, setNewKind] = useState("essay");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versions, setVersions] = useState<DocVersion[] | null>(null);
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const [recovered, setRecovered] = useState<{ content: string; minutes: number } | null>(null);
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    const upd = () => setOffline(!navigator.onLine);
+    upd();
+    window.addEventListener("online", upd);
+    window.addEventListener("offline", upd);
+    return () => { window.removeEventListener("online", upd); window.removeEventListener("offline", upd); };
+  }, []);
+
+  const loadHistory = (doc: Doc) => {
+    setVersions(null); setHistoryOpen(true);
+    api<{ versions: DocVersion[] }>(`/api/documents?id=${doc.id}`).then((r) => setVersions(r.versions));
+  };
+  const restore = async (idx: number) => {
+    if (!active || versions?.[idx] === undefined) return;
+    setRestoring(idx);
+    try {
+      const r = await api<{ doc: Doc }>("/api/documents", { method: "PATCH", body: { id: active.id, restoreVersion: idx } });
+      setActive({ ...active, content: r.doc.content, versions: r.doc.versions });
+      setContent(r.doc.content); setDirty(false);
+      toast({ title: "Version restored", body: "Your previous text was kept in history too.", variant: "success" });
+      loadHistory(active);
+    } catch {
+      toast({ title: "Restore failed", body: "Please try again.", variant: "error" });
+    } finally { setRestoring(null); }
+  };
 
   const load = () => api<{ docs: Doc[] }>("/api/documents").then((r) => setDocs(r.docs));
   useEffect(() => { load(); }, []);
@@ -42,13 +92,30 @@ export function DocumentsView() {
     const t = setTimeout(async () => {
       try {
         await api("/api/documents", { method: "PATCH", body: { id: active.id, content } });
-        setDirty(false); setSavedAt(new Date().toLocaleTimeString());
-      } catch { /* retried on next keystroke */ }
+        setDirty(false); setSavedAt(new Date().toLocaleTimeString()); clearDraft(active.id);
+      } catch { /* offline — the local mirror keeps the text safe */ }
     }, 4000);
     return () => clearTimeout(t);
   }, [content, dirty, active]);
 
-  const openDoc = (d: Doc) => { setActive(d); setContent(d.content); setDirty(false); };
+  // mirror to localStorage as the user types (cheap, sync, survives reload)
+  useEffect(() => {
+    if (!dirty || !active) return;
+    writeDraft(active.id, content);
+  }, [content, dirty, active]);
+
+  const openDoc = (d: Doc) => {
+    setActive(d); setContent(d.content); setDirty(false); setHistoryOpen(false); setVersions(null); setRecovered(null);
+    const mirror = readDrafts()[d.id];
+    if (mirror && mirror.content.trim() && mirror.content !== d.content && mirror.ts > new Date(d.updatedAt).getTime()) {
+      setRecovered({ content: mirror.content, minutes: Math.max(1, Math.round((Date.now() - mirror.ts) / 60000)) });
+    }
+  };
+  const applyRecovered = () => {
+    if (!recovered || !active) return;
+    setContent(recovered.content); setDirty(true); setRecovered(null);
+    toast({ title: "Recovered draft applied", body: "It will autosave when you're back online.", variant: "success" });
+  };
   const create = async () => {
     if (!newName.trim()) return;
     const r = await api<{ doc: Doc }>("/api/documents", { method: "POST", body: { name: newName, kind: newKind, content: "" } });
@@ -58,12 +125,13 @@ export function DocumentsView() {
   const remove = async (id: string) => {
     await api("/api/documents", { method: "DELETE", body: { id } });
     if (active?.id === id) setActive(null);
+    clearDraft(id);
     load(); toast({ title: "Document deleted" });
   };
   const saveNow = async () => {
     if (!active) return;
     await api("/api/documents", { method: "PATCH", body: { id: active.id, content } });
-    setDirty(false); setSavedAt(new Date().toLocaleTimeString());
+    setDirty(false); setSavedAt(new Date().toLocaleTimeString()); clearDraft(active.id);
     toast({ title: "Saved — new version stored", body: "Previous text kept in history.", variant: "success" });
   };
 
@@ -108,11 +176,51 @@ export function DocumentsView() {
                   onBlur={async () => { await api("/api/documents", { method: "PATCH", body: { id: active.id, name: active.name } }); load(); }}
                   className="border-0 px-0 h-8 font-medium text-sm focus-visible:ring-0 max-w-[280px]" aria-label="Document name" />
                 <span className="text-[11px] text-muted-foreground ml-auto flex items-center gap-1.5">
-                  {dirty ? (<><span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" /> unsaved — autosaving…</>) : savedAt ? (<>saved {savedAt}</>) : (<><History size={12} /> {active.versions} versions</>)}
+                  {offline && (
+                    <span className="inline-flex items-center gap-1 text-accent font-medium" role="status">
+                      <WifiOff size={12} /> offline — drafts stay on this device
+                    </span>
+                  )}
+                  {dirty ? (<><span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" /> unsaved — autosaving…</>) : savedAt ? (<>saved {savedAt}</>) : (<><History size={12} /> {active.versions} {active.versions === 1 ? "version" : "versions"}</>)}
                 </span>
+                <Button size="sm" variant="ghost" onClick={() => historyOpen ? setHistoryOpen(false) : loadHistory(active)} aria-expanded={historyOpen}>
+                  <History size={13} className="mr-1" /> History {historyOpen ? <ChevronUp size={12} className="ml-1" /> : <ChevronDown size={12} className="ml-1" />}
+                </Button>
                 <Button size="sm" variant="ghost" onClick={saveNow}><Save size={13} className="mr-1" /> Save version</Button>
                 <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(active.id)}><Trash2 size={13} /></Button>
               </div>
+              {recovered && (
+                <div className="border-b hairline bg-accent/8 px-4 py-3 flex flex-wrap items-center gap-3 animate-rise" role="alert">
+                  <Undo2 size={15} className="text-accent shrink-0" />
+                  <div className="text-xs flex-1 min-w-40">
+                    <p className="font-medium">Unsaved draft from ~{recovered.minutes} min ago is still here</p>
+                    <p className="text-muted-foreground">Saved on this device before it could reach the server — nothing was lost.</p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={applyRecovered}>Apply draft</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRecovered(null)}>Discard</Button>
+                </div>
+              )}
+              {historyOpen && (
+                <div className="border-b hairline bg-secondary/30 px-4 py-3 animate-rise" aria-label="Version history">
+                  {versions === null ? (
+                    <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-8 rounded-md bg-secondary/60 animate-pulse" />)}</div>
+                  ) : versions.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No earlier versions yet — every save or autosave change will be archived here.</p>
+                  ) : (
+                    <ol className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                      {[...versions].reverse().map((v, i) => (
+                        <li key={i} className="flex items-center gap-3 rounded-lg border hairline bg-card px-3 py-2 text-xs">
+                          <span className="font-mono text-[10px] text-muted-foreground w-10 shrink-0">v{versions.length - i}</span>
+                          <span className="flex-1 min-w-0 truncate text-muted-foreground">{v.words} words · saved {ago(v.savedAt)}</span>
+                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={restoring !== null} onClick={() => restore(versions.length - 1 - i)}>
+                            <RotateCcw size={11} className="mr-1" /> {restoring === versions.length - 1 - i ? "Restoring…" : "Restore"}
+                          </Button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              )}
               <Textarea value={content} onChange={(e) => { setContent(e.target.value); setDirty(true); }}
                 className="border-0 rounded-none min-h-[420px] resize-y text-[14px] leading-[1.8] focus-visible:ring-0 font-serif"
                 placeholder="Paste or write here. Version history keeps every saved draft…" aria-label="Document content" />

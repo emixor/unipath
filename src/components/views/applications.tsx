@@ -101,7 +101,10 @@ export function ApplicationsView() {
                   <div className="space-y-2.5">
                     {items.map((a) => (
                       <div key={a.id} draggable onDragStart={() => setDragId(a.id)}
-                        className="rounded-lg border hairline bg-card p-3.5 cursor-grab active:cursor-grabbing hover:card-shadow transition-shadow">
+                        className={`group relative rounded-lg border hairline bg-card p-3.5 pl-4 cursor-grab active:cursor-grabbing hover:card-shadow hover:-translate-y-px transition-all ${a.priority === 1 ? "border-l-2 border-l-accent" : ""} ${a.decision === "offer" ? "bg-primary/4 border-primary/30" : ""}`}>
+                        {a.priority === 1 && (
+                          <span className="absolute top-2.5 left-1 text-[8px] font-bold text-accent tracking-widest" aria-label="Top priority">★</span>
+                        )}
                         <button className="text-[13px] font-medium leading-snug text-left hover:underline underline-offset-2" onClick={() => go("university", { id: a.universityId })}>{a.university.name}</button>
                         <div className="text-[11px] text-muted-foreground mt-0.5">{a.program}</div>
                         {a.deadline && (
@@ -184,7 +187,7 @@ function AppEdit({ a, unis, onPatch, onDelete }: { a: Application; unis: any[]; 
       <DialogTrigger asChild>
         <button className="mt-2 text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2">edit details</button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
         <DialogHeader><DialogTitle className="font-display">{a.university.name}</DialogTitle></DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">

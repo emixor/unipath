@@ -1,0 +1,403 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useApp } from "@/lib/store";
+import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
+import { PageBanner, EmptyState, SkeletonList, DeadlineChip } from "@/components/ui-extra";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Stat } from "@/components/ui-extra";
+import { cn } from "@/lib/utils";
+import {
+  GraduationCap, Plus, Trash2, Landmark, Check, X as XIcon, Hourglass,
+  ShieldCheck, Table2, Handshake, AlertCircle,
+} from "lucide-react";
+
+type Offer = {
+  id: string; universityId: string;
+  university: { id: string; name: string; country: string; city: string; slug: string } | null;
+  program: string; degree: string; intake: string;
+  tuition: number; living: number; currency: string;
+  scholarshipName: string; scholarshipAmount: number; scholarshipRenewable: boolean;
+  conditional: boolean; decision: string; decideBy: string | null; notes: string;
+  computed: { grossYear1USD: number; netYear1USD: number; netFourYearUSD: number; visaFundsUSD: number };
+};
+type Summary = { cheapestId: string | null; richestId: string | null; nextDecisionId: string | null };
+type UniOption = { id: string; name: string; country: string; currency: string; tuitionIntl: number; livingCost: number };
+
+const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "SGD", "JPY", "CNY", "INR", "NGN", "AED", "KRW", "SEK", "NZD", "ZAR"];
+
+const DECISIONS: { id: string; label: string; style: string }[] = [
+  { id: "pending", label: "Holding", style: "bg-secondary text-secondary-foreground" },
+  { id: "accepted", label: "Accepted", style: "bg-primary text-primary-foreground" },
+  { id: "declined", label: "Declined", style: "bg-destructive/10 text-destructive" },
+  { id: "waitlist", label: "Waitlist", style: "bg-accent/12 text-accent" },
+];
+
+export function OffersView() {
+  const { go, toast } = useApp();
+  const [offers, setOffers] = useState<Offer[] | null>(null);
+  const [summary, setSummary] = useState<Summary>({ cheapestId: null, richestId: null, nextDecisionId: null });
+  const [addOpen, setAddOpen] = useState(false);
+  const [unis, setUnis] = useState<UniOption[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const empty = {
+    universityId: "", program: "", degree: "bachelor", intake: "Fall 2027",
+    tuition: "", living: "", currency: "USD", scholarshipName: "",
+    scholarshipAmount: "", scholarshipRenewable: true, conditional: false,
+    decideBy: "", notes: "",
+  };
+  const [form, setForm] = useState(empty);
+
+  const load = () => api<{ offers: Offer[]; summary: Summary }>("/api/offers").then((r) => { setOffers(r.offers); setSummary(r.summary); });
+  useEffect(() => { load(); }, []);
+
+  const openAdd = () => {
+    setForm(empty); setAddOpen(true);
+    api<{ universities: UniOption[] }>("/api/universities?limit=200").then((r) => setUnis(r.universities)).catch(() => setUnis([]));
+  };
+
+  const pickUni = (id: string) => {
+    const u = unis.find((x) => x.id === id);
+    setForm((f) => ({
+      ...f, universityId: id, currency: u?.currency ?? f.currency,
+      tuition: u?.tuitionIntl ? String(u.tuitionIntl) : f.tuition,
+      living: u?.livingCost ? String(u.livingCost) : f.living,
+    }));
+  };
+
+  const create = async () => {
+    if (!form.universityId || !form.program.trim()) {
+      toast({ title: "A little more, please", body: "Choose a university and name the program.", variant: "error" });
+      return;
+    }
+    setSaving(true);
+    try {
+      await api("/api/offers", {
+        method: "POST",
+        body: {
+          ...form,
+          tuition: Number(form.tuition) || 0,
+          living: Number(form.living) || 0,
+          scholarshipAmount: Number(form.scholarshipAmount) || 0,
+          decideBy: form.decideBy || null,
+        },
+      });
+      setAddOpen(false); await load();
+      toast({ title: "Offer added", body: "Net costs computed — compare before you decide.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not add offer", body: e.message, variant: "error" });
+    } finally { setSaving(false); }
+  };
+
+  const setDecision = async (o: Offer, decision: string) => {
+    setBusyId(o.id);
+    try {
+      await api("/api/offers", { method: "PATCH", body: { id: o.id, decision } });
+      await load();
+      if (decision === "accepted") {
+        toast({ title: `Accepted — ${o.university?.name}`, body: "Tell the community? Update your Command Center status too.", variant: "success" });
+      }
+    } finally { setBusyId(null); }
+  };
+
+  const remove = async (o: Offer) => {
+    setBusyId(o.id);
+    try {
+      await api("/api/offers", { method: "DELETE", body: { id: o.id } });
+      await load();
+      toast({ title: "Offer removed" });
+    } finally { setBusyId(null); }
+  };
+
+  const cheapest = useMemo(() => offers?.find((o) => o.id === summary.cheapestId) ?? null, [offers, summary]);
+  const richest = useMemo(() => offers?.find((o) => o.id === summary.richestId) ?? null, [offers, summary]);
+  const nextDec = useMemo(() => offers?.find((o) => o.id === summary.nextDecisionId) ?? null, [offers, summary]);
+
+  if (offers === null) return <div className="py-10"><SkeletonList rows={5} /></div>;
+
+  return (
+    <div className="py-8 animate-fadein">
+      <PageBanner kicker="Command Center" title="Decision desk"
+        lede="Every offer on one table — year-one costs, renewable money, and the funds you'd need to show a consulate. Numbers are converted to USD with a published rate table; the labels tell you which offer wins on what, not an opaque score." >
+        <div className="flex flex-wrap items-center gap-2 mt-4">
+          <Button onClick={openAdd}><Plus size={14} className="mr-1.5" /> Add an offer</Button>
+          {offers.length > 0 && (
+            <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
+              <AlertCircle size={11} /> FX rates are approximations — always confirm with the university's own invoice.
+            </span>
+          )}
+        </div>
+      </PageBanner>
+
+      {offers.length === 0 ? (
+        <EmptyState
+          icon={Handshake}
+          title="No offers on the desk yet"
+          body="When an acceptance lands — scholarship or not — add it here. UniPath turns the letter's numbers into a four-year picture so you can decide with your family, not against the clock."
+          action={<Button onClick={openAdd}><Plus size={14} className="mr-1.5" /> Add your first offer</Button>}
+        />
+      ) : (
+        <>
+          {/* summary strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <Stat value={offers.length} label={offers.length === 1 ? "offer on the desk" : "offers on the desk"} />
+            <Stat value={cheapest ? fmtMoney(cheapest.computed.netFourYearUSD) : "—"}
+              label={cheapest ? `lowest 4-yr net · ${cheapest.university?.name}` : "lowest 4-yr net"} accent={!!cheapest} />
+            <Stat value={richest ? fmtMoney(Math.max(0, richest.computed.grossYear1USD - richest.computed.netYear1USD)) : "—"}
+              label={richest ? `largest award · ${richest.university?.name}` : "largest award"} />
+            <Stat value={nextDec ? `${daysUntil(nextDec.decideBy!)}d` : "—"}
+              label={nextDec ? `decide ${nextDec.university?.name} by ${fmtDate(nextDec.decideBy)}` : "no decision deadlines"} accent={!!nextDec} />
+          </div>
+
+          {/* offer cards */}
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5 mb-10">
+            {offers.map((o) => {
+              const isCheapest = o.id === summary.cheapestId && offers.length > 1;
+              const isRichest = o.id === summary.richestId && offers.length > 1;
+              const dec = DECISIONS.find((d) => d.id === o.decision) ?? DECISIONS[0];
+              const days = o.decideBy ? daysUntil(o.decideBy) : null;
+              return (
+                <article key={o.id}
+                  className={cn(
+                    "relative rounded-xl border bg-card overflow-hidden transition-shadow hover:card-shadow",
+                    isCheapest ? "border-primary/50" : "hairline",
+                  )}>
+                  {(isCheapest || isRichest) && (
+                    <div className={cn("px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em]",
+                      isCheapest ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground" /* falls through when both, cheapest wins */)}>
+                      {isCheapest ? "Lowest 4-year net cost" : "Largest award"}
+                    </div>
+                  )}
+                  <div className="p-5">
+                    <div className="flex items-start gap-3 mb-1">
+                      <GraduationCap size={18} className="text-primary mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <button onClick={() => go("university", { id: o.universityId })}
+                          className="font-display text-lg font-semibold leading-tight text-left hover:text-primary transition-colors">
+                          {o.university?.name ?? "Unknown university"}
+                        </button>
+                        <div className="text-xs text-muted-foreground">{o.university?.country} · {o.intake} · {o.degree}</div>
+                      </div>
+                      <span className={cn("ml-auto shrink-0 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full", dec.style)}>
+                        {dec.label}
+                      </span>
+                    </div>
+                    <p className="text-sm text-muted-foreground mb-4 ml-[30px]">{o.program}{o.conditional && <span className="ml-2 text-accent font-medium">· conditional</span>}</p>
+
+                    {/* cost rail */}
+                    <div className="rounded-lg border hairline bg-secondary/30 divide-y hairline text-[13px] mb-4">
+                      <div className="flex justify-between px-3.5 py-2">
+                        <span className="text-muted-foreground">Tuition (yr 1)</span>
+                        <span className="font-medium tabular-nums">{fmtMoney(o.tuition, o.currency)}</span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2">
+                        <span className="text-muted-foreground">Living (yr 1)</span>
+                        <span className="font-medium tabular-nums">{fmtMoney(o.living, o.currency)}</span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2">
+                        <span className="text-muted-foreground inline-flex items-center gap-1">
+                          <Landmark size={12} /> {o.scholarshipName || "Scholarship"}
+                        </span>
+                        <span className={cn("font-medium tabular-nums", o.scholarshipAmount > 0 && "text-accent")}>
+                          {o.scholarshipAmount > 0 ? `−${fmtMoney(o.scholarshipAmount, o.currency)}` : "—"}
+                          {o.scholarshipAmount > 0 && (
+                            <span className="ml-1 text-[10px] text-muted-foreground font-normal">{o.scholarshipRenewable ? "/yr renewable" : "one-time"}</span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2 bg-primary/5">
+                        <span className="font-medium">Net yr 1 (USD)</span>
+                        <span className="font-semibold tabular-nums text-primary">{fmtMoney(o.computed.netYear1USD)}</span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2">
+                        <span className="text-muted-foreground">4-year net (USD)</span>
+                        <span className="font-semibold tabular-nums">{fmtMoney(o.computed.netFourYearUSD)}</span>
+                      </div>
+                      <div className="flex justify-between px-3.5 py-2">
+                        <span className="text-muted-foreground inline-flex items-center gap-1"><ShieldCheck size={12} /> visa funds to show</span>
+                        <span className="font-medium tabular-nums">≈ {fmtMoney(o.computed.visaFundsUSD)}</span>
+                      </div>
+                    </div>
+
+                    {o.notes && <p className="text-xs text-muted-foreground mb-4 leading-relaxed">{o.notes}</p>}
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {days !== null && o.decision === "pending" && <DeadlineChip days={days} />}
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {o.decision !== "accepted" && (
+                          <Button size="sm" disabled={busyId === o.id} onClick={() => setDecision(o, "accepted")}>
+                            <Check size={13} className="mr-1" /> Accept
+                          </Button>
+                        )}
+                        {o.decision !== "declined" && (
+                          <Button size="sm" variant="outline" disabled={busyId === o.id} onClick={() => setDecision(o, "declined")}>
+                            <XIcon size={13} className="mr-1" /> Decline
+                          </Button>
+                        )}
+                        {o.decision !== "pending" && (
+                          <Button size="sm" variant="ghost" disabled={busyId === o.id} onClick={() => setDecision(o, "pending")}>
+                            <Hourglass size={13} className="mr-1" /> Hold
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" className="text-destructive px-2" disabled={busyId === o.id} onClick={() => remove(o)} aria-label="Remove offer">
+                          <Trash2 size={13} />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {/* comparison table */}
+          {offers.length >= 2 && (
+            <section aria-label="Side-by-side comparison" className="mb-10">
+              <h2 className="font-display text-xl font-semibold mb-1 flex items-center gap-2"><Table2 size={17} className="text-primary" /> Side by side</h2>
+              <p className="text-xs text-muted-foreground mb-4">Best value in each row is tinted — it means lowest cost, not best school.</p>
+              <div className="rounded-xl border hairline bg-card overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[560px]">
+                  <thead>
+                    <tr className="border-b hairline">
+                      <th className="text-left px-4 py-3 font-medium text-muted-foreground w-44">Row</th>
+                      {offers.map((o) => (
+                        <th key={o.id} className="text-left px-4 py-3 font-display font-semibold">
+                          <button onClick={() => go("university", { id: o.universityId })} className="hover:text-primary transition-colors">{o.university?.name}</button>
+                          <div className="text-[11px] font-sans font-normal text-muted-foreground">{o.program}</div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y hairline">
+                    {([
+                      { label: "Net yr 1 (USD)", get: (o: Offer) => o.computed.netYear1USD, fmt: (v: number) => fmtMoney(v), best: "min" },
+                      { label: "4-year net (USD)", get: (o: Offer) => o.computed.netFourYearUSD, fmt: (v: number) => fmtMoney(v), best: "min" },
+                      { label: "Award (yr 1, USD)", get: (o: Offer) => Math.round(o.computed.grossYear1USD - o.computed.netYear1USD), fmt: (v: number) => (v > 0 ? fmtMoney(v) : "—"), best: "max" },
+                      { label: "Visa funds (USD)", get: (o: Offer) => o.computed.visaFundsUSD, fmt: (v: number) => `≈ ${fmtMoney(v)}`, best: "min" },
+                      { label: "Renewable money", get: (o: Offer) => (o.scholarshipRenewable && o.scholarshipAmount > 0 ? 1 : 0), fmt: (v: number) => (v ? "yes" : "no"), best: "max" },
+                      { label: "Conditional", get: (o: Offer) => (o.conditional ? 1 : 0), fmt: (v: number) => (v ? "yes" : "no"), best: "min" },
+                    ] as const).map((row) => {
+                      const vals = offers.map(row.get);
+                      const best = row.best === "min" ? Math.min(...vals) : Math.max(...vals);
+                      const tie = vals.every((v) => v === best);
+                      return (
+                        <tr key={row.label}>
+                          <td className="px-4 py-2.5 text-muted-foreground">{row.label}</td>
+                          {offers.map((o, i) => (
+                            <td key={o.id} className={cn("px-4 py-2.5 tabular-nums",
+                              !tie && vals[i] === best && (row.best === "min" ? "bg-primary/8 text-primary font-semibold" : "bg-accent/10 text-accent font-semibold"))}>
+                              {row.fmt(vals[i])}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* decision guidance */}
+          <div className="rounded-xl border hairline bg-secondary/30 p-5 text-[13px] leading-relaxed max-w-3xl">
+            <p className="font-medium mb-1.5">How to choose — UniPath's honest take</p>
+            <p className="text-muted-foreground">
+              Cost matters, but so do: whether the money renews (keep that GPA threshold in writing), visa proof arithmetic,
+              housing reality in the city, and whether the department teaches the thing you actually want to build.
+              Run the gap analysis in the <button onClick={() => go("counselor")} className="text-primary underline underline-offset-2 hover:text-primary/80">AI Counselor</button>,
+              and talk it through with a mentor in <button onClick={() => go("people")} className="text-primary underline underline-offset-2 hover:text-primary/80">Discover People</button> before you accept.
+            </p>
+          </div>
+        </>
+      )}
+
+      {/* add-offer dialog */}
+      {addOpen && (
+        <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Add an offer" onClick={() => setAddOpen(false)}>
+          <div className="bg-card rounded-xl border hairline p-6 w-full max-w-lg space-y-4 card-shadow animate-rise my-8" onClick={(e) => e.stopPropagation()}>
+            <div>
+              <h3 className="font-display text-xl font-semibold">Add an offer</h3>
+              <p className="text-xs text-muted-foreground mt-1">Numbers come from the letter — leave scholarship at zero if there isn't one. Nothing is wrong.</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label>University</Label>
+              <Select value={form.universityId || undefined} onValueChange={pickUni}>
+                <SelectTrigger aria-label="University"><SelectValue placeholder={unis.length ? "Search and select…" : "Loading universities…"} /></SelectTrigger>
+                <SelectContent className="max-h-64">
+                  {unis.map((u) => <SelectItem key={u.id} value={u.id}>{u.name} · {u.country}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="of-program">Program</Label>
+                <Input id="of-program" value={form.program} onChange={(e) => setForm({ ...form, program: e.target.value })} placeholder="Computer Science" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="of-intake">Intake</Label>
+                <Input id="of-intake" value={form.intake} onChange={(e) => setForm({ ...form, intake: e.target.value })} placeholder="Fall 2027" />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="of-tuition">Tuition / yr</Label>
+                <Input id="of-tuition" type="number" min="0" value={form.tuition} onChange={(e) => setForm({ ...form, tuition: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="of-living">Living / yr</Label>
+                <Input id="of-living" type="number" min="0" value={form.living} onChange={(e) => setForm({ ...form, living: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="of-cur">Currency</Label>
+                <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
+                  <SelectTrigger id="of-cur"><SelectValue /></SelectTrigger>
+                  <SelectContent className="max-h-56">{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="of-sch-name">Scholarship name</Label>
+                <Input id="of-sch-name" value={form.scholarshipName} onChange={(e) => setForm({ ...form, scholarshipName: e.target.value })} placeholder="e.g. New American University" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="of-sch-amt">Award / yr</Label>
+                <Input id="of-sch-amt" type="number" min="0" value={form.scholarshipAmount} onChange={(e) => setForm({ ...form, scholarshipAmount: e.target.value })} />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-5 text-[13px]">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <Checkbox checked={form.scholarshipRenewable} onCheckedChange={(v) => setForm({ ...form, scholarshipRenewable: !!v })} />
+                Renewable each year
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <Checkbox checked={form.conditional} onCheckedChange={(v) => setForm({ ...form, conditional: !!v })} />
+                Conditional offer
+              </label>
+              <div className="ml-auto space-y-1.5">
+                <Label htmlFor="of-by" className="text-xs text-muted-foreground">Decide by</Label>
+                <Input id="of-by" type="date" value={form.decideBy} onChange={(e) => setForm({ ...form, decideBy: e.target.value })} className="h-8" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="of-notes">Notes</Label>
+              <Textarea id="of-notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                placeholder="Housing deadline, GPA renewal threshold, who you asked about it…" className="min-h-[64px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" size="sm" onClick={() => setAddOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={create} disabled={saving}>{saving ? "Adding…" : "Add offer"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

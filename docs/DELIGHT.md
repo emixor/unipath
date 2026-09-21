@@ -17,6 +17,9 @@ A running log of features shipped that go beyond the master build spec. The spec
 13. **Shared pomodoro rooms with live presence** — silent accountability over the same socket relay that powers DMs.
 14. **GDPR export as printable magazine** — the PDF export renders your profile as an editorial one-pager (serif, drop caps, teal rules), because a data export you're proud of is a feature.
 15. **Designed empty states with next actions everywhere** — every empty view tells you exactly what to do next and links there. No dead ends, no dead buttons.
+16. **The Decision Desk does honest arithmetic** — offers are compared by *labeled extremes* ("lowest 4-year net", "largest award"), never an opaque score. Renewable vs one-time money is kept apart, the visa "seasoned funds" number is computed for you, and the FX table is published on the page.
+17. **Offline draft mirror in the vault** — unsaved essay text is mirrored to your device as you type; if the connection drops mid-sentence (3G realities), a reload offers the draft back instead of losing it. The vault shows an offline indicator, and restored versions archive the current text first — nothing is ever silently overwritten.
+18. **Real version history you can act on** — every vault save archives the previous text with word counts and relative times, and any version can be restored in one click (the pre-restore text is archived too).
 
 ## The one we're proudest of
 

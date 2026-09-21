@@ -63,6 +63,7 @@ model User {
   followers      Follow[] @relation("following")
   following      Follow[] @relation("follower")
   events         Event[]
+  offers         Offer[]
 }
 
 model Session {
@@ -105,6 +106,7 @@ model University {
   source         String   @default("Wikidata + univ.cc (WHED)")
   applications   Application[]
   scholarships   Scholarship[]
+  offers         Offer[]
 }
 
 model Scholarship {
@@ -171,6 +173,29 @@ model VaultDoc {
   versions  String   @default("[]") // JSON [{content, savedAt}]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Offer {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  universityId   String
+  university     University @relation(fields: [universityId], references: [id])
+  program        String
+  degree         String    @default("bachelor")
+  intake         String    @default("Fall 2027")
+  tuition        Float     @default(0) // year 1, in offer currency
+  living         Float     @default(0) // year 1, in offer currency
+  currency       String    @default("USD")
+  scholarshipName  String  @default("")
+  scholarshipAmount Float  @default(0) // per year, in offer currency
+  scholarshipRenewable Boolean @default(true)
+  conditional    Boolean   @default(false)
+  decision       String    @default("pending") // pending | accepted | declined | waitlist
+  decideBy       DateTime?
+  notes          String    @default("")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }
 
 model Recommender {

@@ -142,6 +142,12 @@
     font-family: var(--font-display);
     letter-spacing: -0.015em;
   }
+  /* editorial typography details */
+  h1, h2 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  html { scroll-behavior: smooth; }
+  /* money & metrics line up in columns */
+  .tabular-nums { font-variant-numeric: tabular-nums; }
 }
 
 @layer utilities {

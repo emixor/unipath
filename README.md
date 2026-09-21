@@ -44,7 +44,8 @@ Sign in with a demo account to explore instantly:
 | Atlas | Natural-language search ("affordable CS in Europe taught in English"), faceted filters, magazine-style university profiles, side-by-side comparison (up to 4), shortlists |
 | Scholarships | Eligibility matching with explained reasons, deadline countdowns, per-profile ranking |
 | Command Center | Kanban + calendar + timeline views, deadline triage ("3 deadlines in 10 days — here's the order"), task lists with subtasks, recommender tracker with polite nudges |
-| Document vault | Autosave, version history, encoded at rest, reusable across applications |
+| Decision Desk | Offers compared by labeled extremes (lowest 4-yr net, largest award), renewable-vs-one-time scholarship math, visa funds estimate, side-by-side table, decision countdowns |
+| Document vault | Autosave, offline draft mirror, restorable version history with word counts, encoded at rest, reusable across applications |
 | Roadmap | Quarterly visual plan, generated from your profile, fully editable and shareable |
 | AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write, mock interviews with per-university question banks, gap analysis with 90-day plans |
 | Portfolio | Structured entries (Common App aligned), import from JSON/LinkedIn CSV/Europass XML, export to PDF/JSON/public link |

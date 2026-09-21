@@ -140,7 +140,8 @@ async function main() {
   await db.like.deleteMany(); await db.bookmark.deleteMany(); await db.comment.deleteMany();
   await db.post.deleteMany(); await db.portfolioEntry.deleteMany(); await db.aiSession.deleteMany();
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.vaultDoc.deleteMany();
-  await db.task.deleteMany(); await db.application.deleteMany(); await db.scholarship.deleteMany();
+  await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany();
+  await db.scholarship.deleteMany();
   await db.university.deleteMany(); await db.wikiArticle.deleteMany(); await db.dailyActivity.deleteMany();
   await db.session.deleteMany(); await db.user.deleteMany();
 
@@ -365,7 +366,23 @@ async function main() {
       status: a.status, decision: a.decision, deadline: new Date(a.deadline), notes: a.notes, priority: a.priority,
     }});
   }
+  // Decision desk: two real-shaped offers so the comparator has something honest to chew on.
+  await db.offer.create({ data: {
+    userId: amara.id, universityId: asu!.id, program: "Computer Science (Barrett Honors)", degree: "bachelor", intake: "Fall 2027",
+    tuition: 33500, living: 14200, currency: "USD",
+    scholarshipName: "New American University Scholarship", scholarshipAmount: 15500, scholarshipRenewable: true,
+    conditional: false, decision: "pending", decideBy: new Date(now + 21 * day),
+    notes: "Award renews with a 3.25 GPA. Housing deadline is separate — mid-May. Emailed honors college about the Halle library study rooms.",
+  }});
+  await db.offer.create({ data: {
+    userId: amara.id, universityId: delft!.id, program: "Aerospace Engineering", degree: "bachelor", intake: "Fall 2027",
+    tuition: 21950, living: 13600, currency: "EUR",
+    scholarshipName: "Holland Scholarship", scholarshipAmount: 5000, scholarshipRenewable: false,
+    conditional: true, decision: "pending", decideBy: new Date(now + 34 * day),
+    notes: "Conditional on final WAEC maths mark (≥ 90). One-time payment in year 1 only — student finance won't cover the rest, need the savings plan.",
+  }});
   const tasks = [
+    { t: "Compare ASU vs Delft on the Decision Desk", due: now + 3 * day, done: false, est: 45, sub: [{ label: "Check renewal GPA thresholds", done: false }, { label: "Call auntie about Phoenix housing", done: false }] },
     { t: "Finalize Common App essay (Lagos in the first line)", due: now + 2 * day, done: false, est: 90, sub: [{ label: "Cut the third paragraph", done: true }, { label: "Voice pass with Fatima", done: false }] },
     { t: "Request transcript from WAEC portal", due: now + 4 * day, done: false, est: 30, sub: [] },
     { t: "Register for MAT (Oxford CS)", due: now + 5 * day, done: false, est: 20, sub: [{ label: "Check test centre list", done: false }] },
@@ -376,9 +393,73 @@ async function main() {
   for (const t of tasks) {
     await db.task.create({ data: { userId: amara.id, title: t.t, due: new Date(t.due), done: t.done, estimateMins: t.est, subtasks: JSON.stringify(t.sub) } });
   }
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: Buffer.from("The generator coughed twice before it agreed to light our street…").toString("base64"), versions: JSON.stringify([{ content: Buffer.from("draft 3…").toString("base64"), savedAt: new Date(now - 3 * day).toISOString() }]) } });
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "WAEC transcript (certified)", kind: "transcript", content: Buffer.from("WAEC May/June 2025 — 8 A1 equivalents…").toString("base64") } });
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "Activity list — 10 items", kind: "other", content: Buffer.from("1. Founder, CollegePath Discord (3,000 members)…").toString("base64") } });
+  const essayV1 = `The generator coughed twice before it agreed to light our street. In Ojota we called it "NEPA love" — the affection the grid showed us maybe four hours a day. My first engine was born on that budget: a DC motor salvaged from a dead fan, a solar panel bought with two years of lunch money, and a soldering iron I shared with three boys from the next compound.
+
+I am applying to Georgia Tech because the question I could not answer at fifteen still keeps me up: how do you engineer reliability into a grid that was never designed to be reliable? My robotics team's sorting robot won nationals, but the honest detail is that it failed eleven times in the workshop before it worked twice on stage. Georgia Tech's Vertically Integrated Projects would let me keep failing in better company — with power labs, mentors, and teammates who have seen more grids than I have.
+
+What I bring is not just a 3.4 GPA converted from WAEC distinctions. It is a habit of building with whatever is at hand: a coding community of 3,000 students run from a Lagos bedroom; Saturday lessons for 25 kids taught on a whiteboard I painted myself; a robot assembled from e-waste because new parts were a rumour. I want to take that habit to Atlanta, add real power systems to it, and bring it home — because the grid that coughs deserves better than patience. It deserves engineers who grew up waiting for it.`;
+  const essayV3 = `The generator coughed before it lit our street, and my first robot was born on that budget: a dead fan's motor, a two-year-hoard of lunch money spent on a solar panel.
+
+I want to study at Georgia Tech because I still can't answer the question from when I was fifteen: how do you engineer reliability into a grid that was never reliable? Our sorting robot failed eleven times in the workshop before working twice on stage. I build with whatever is at hand — a 3,000-student advising community, Saturday lessons for 25 kids, robots from e-waste. Tech would give that habit better tools.`;
+  const essayV2 = `Draft 2 (feedback from Mrs. Nwosu applied):\n\nOpening was "I am passionate about engineering." She circled it twice and wrote: "Show us the generator." Rewriting from the scene instead.\n\nKept: the list of things I built. Cut: the paragraph about loving physics since childhood (everyone writes that).\n\nTo do: quantify the Discord numbers, ask Chinedu for the robotics failure count.`;
+  await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: Buffer.from(essayV1).toString("base64"), versions: JSON.stringify([
+    { content: Buffer.from(essayV2).toString("base64"), savedAt: new Date(now - 7 * day).toISOString() },
+    { content: Buffer.from(essayV3).toString("base64"), savedAt: new Date(now - 2 * day).toISOString() },
+  ]) } });
+  await db.vaultDoc.create({ data: { userId: amara.id, name: "WAEC transcript (certified)", kind: "transcript", content: Buffer.from(`WEST AFRICAN SENIOR SCHOOL CERTIFICATE — MAY/JUNE 2025
+Candidate: Amara Okafor  ·  Centre: Lagos, NG-4021  ·  Certified copy for university submission
+
+EIGHT DISTINCTIONS (A1 equivalent):
+  Mathematics                  A1  (96)
+  Further Mathematics          A1  (94)
+  Physics                      A1  (91)
+  Chemistry                    B2  (88)
+  Biology                      B3  (84)
+  English Language             A1  (92)
+  Civic Education              A1  (90)
+  Computer Science             A1  (97)
+
+NOTES
+- Raw scores verified against WAEC e-results portal (checker PIN 4471-8823-1092).
+- Certified true copy stamped by school registrar, 14 Aug 2025.
+- US GPA conversion (UniPath reference table, 4.0 scale): 3.48 weighted band — "strong".
+- Waterloo requires % grades; superscore best sitting across two sittings where allowed.`).toString("base64") } });
+  await db.vaultDoc.create({ data: { userId: amara.id, name: "Activity list — 10 items", kind: "other", content: Buffer.from(`ACTIVITIES & HONORS — ordered by depth (Common App format, 10 slots)
+
+1. Founder & Lead — CollegePath Discord (2024–present, 12 h/wk)
+   Peer-advising community for Nigerian students applying abroad.
+   3,000 members · 40 volunteer mentors · weekly essay rooms · 12 AMA sessions.
+   Built moderation bot (Python); 3 mentees admitted to top-50 universities.
+
+2. Team Lead — National Robotics Challenge (2025, 8 h/wk in season)
+   1st place of 39 teams. Low-cost sorting robot from e-waste parts.
+   Led 4-person team; budget: ₦48,000 (~$60). Featured on national TV.
+
+3. Volunteer Tutor — Neighborhood coding hub (2023–2025, 4 h/wk)
+   Scratch + Python basics for 25 younger students, every Saturday.
+   Wrote a 30-lesson plan; 6 students now build their own games.
+
+4. Founder — "Generator Hours" solar charger project (2024–present)
+   $23 solar USB chargers assembled from salvaged parts; sold 61 units
+   at cost to neighbors during grid outages. Kept a failure log.
+
+5. Student Rep — School STEM committee (2024–present, 2 h/wk)
+   Negotiated Friday lab access for seniors; restart of the robotics club.
+
+6. Essay Room Host — CollegePath (weekly, 2 h/wk)
+   Run structured peer-review rooms: hook, structure, specificity, voice.
+
+7. Coursework — MIT OCW 6.0001 Introduction to CS (2024)
+   Self-paced; problem sets in Python; certificate of completion.
+
+8. Debate Team — 2nd speaker (2023–2025)
+   Regional quarterfinalist; motions on education policy and energy.
+
+9. Photography — documentary side project (ongoing, 1 h/wk)
+   "Waiting for NEPA": photo series on nighttime study under lanterns.
+
+10. Language learning — Duolingo French streak (2024–present)
+    214-day streak; target B1 before visa interview season.`).toString("base64") } });
   await db.recommender.create({ data: { userId: amara.id, name: "Mrs. Adaeze Nwosu", email: "a.nwosu@school.ng", relationship: "Physics teacher", status: "accepted", due: new Date(now + 10 * day), note: "Wants my activity list + why-GT paragraph." } });
   await db.recommender.create({ data: { userId: amara.id, name: "Mr. Chinedu Eze", email: "c.eze@school.ng", relationship: "Math teacher & robotics coach", status: "requested", due: new Date(now + 12 * day) } });
   const qLabel = (offset: number) => { const d = new Date(now0); d.setMonth(d.getMonth() + offset * 3); return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`; };

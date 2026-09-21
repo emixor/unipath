@@ -49,3 +49,29 @@ Stage Summary:
 - Acceptance path verified in-browser: landing → login → dashboard triage → Atlas → kanban drag → AI audit → realtime DM → dark/mobile → signup+onboarding.
 - Known notes: socket must go through gateway (preview panel path) — direct :3000 socket shows reconnecting, cosmetic only; scholarship/Atlas numbers are open-data approximations with source labels.
 - Next-phase ideas: PWA offline drafts, offer-comparison helper, counselor roster workspace, Meilisearch at scale (see docs/ROADMAP.md).
+
+---
+Task ID: 3
+Agent: Z.ai Code (main)
+Task: Status assessment + agent-browser QA → fix found bugs, add Decision Desk (offer comparator) + offline draft mirror, styling detail pass, docs, handover.
+
+Work Log:
+- Status check: dev.log clean (all 200s), lint clean, landing healthy. No build failures.
+- Browser QA (agent-browser) walked landing → login → dashboard → vault → portfolio → tools → events → wiki → settings → community; posted a real comment end-to-end; console quiet except one a11y warning pair.
+- BUG FIXED — document versions were counted as JSON-string length ("69 versions" bug) and `versions.slice(-9)` sliced the *string*, which would corrupt stored version JSON. Rewrote `api/documents` route: safe parse, decode-then-archive, dedupe duplicate autosaves, cap 30, guard missing id (400 not 500).
+- BUG FIXED — seed vault docs were stubs (violates zero-stub rule): wrote a full 3-paragraph Common App essay (Lagos/generator narrative), a complete certified WAEC transcript with score table + conversion notes, and a full 10-item activity list; seeded 2 real prior essay versions (draft-2 notes, draft-3 short).
+- FEATURE — real version history: `GET /api/documents?id=` returns decoded versions with word counts; vault UI got a History panel (relative times, v-numbering newest-first) with one-click Restore (pre-restore text archived first). Verified via curl round-trip and in-browser.
+- FEATURE — Decision Desk (offer comparator): new `Offer` Prisma model + `/api/offers` CRUD with computed honest metrics (gross/net year-1 USD, renewable-aware 4-year projection, visa seasoned-funds estimate, static published FX table); new `OffersView` (editorial cards with superlative ribbons, cost rails, accept/decline/hold, side-by-side table with best-value tinting, add-offer dialog that pre-fills from university data); wired into View union, router, sidebar, ⌘K palette; seeded 2 Amara offers (ASU renewable scholarship, Delft conditional one-time); dashboard `offerNudge` banner links to it.
+- FEATURE — offline draft mirror in vault: unsaved text mirrored to localStorage as you type; if a reload catches an unsaved newer draft (3G drop), a recovery banner offers "Apply draft"; online/offline indicator in doc header. Verified: type → reload before autosave → banner → Apply → text back.
+- BUG FIXED — Prisma client staleness in long-running dev server (new models undefined): db.ts now version-keys the global client cache (PRISMA_REV); required one dev-server restart (no supervisor → relaunched via `setsid` subshell).
+- BUG FIXED — seed cleanup missing `offer.deleteMany()` broke reseeding with FK violation.
+- A11Y FIXED — mobile nav Sheet had no SheetTitle; applications dialog missing description; notifications Sheet missing describedby. Console now 0 warnings (Radix requirements satisfied).
+- STYLING PASS — editorial triage numerals with hairline separators on dashboard; kanban cards get priority ★ stripe (border-l-accent), offer-state teal tint, hover lift; `text-wrap: balance/pretty` for headings/prose; `html { scroll-behavior: smooth }`; tabular-nums utility. Dark Ember + 375px mobile verified via screenshots.
+- Docs: DELIGHT.md +3 items (now 18); README module table updated (Decision Desk row, vault offline mirror).
+- Final state: reseeded pristine (both offers pending), all 15 GET APIs 200 (profile 405 = PUT-only, expected), lint clean, dev.log clean, browser console clean.
+
+Stage Summary:
+- Acceptance journey still fully green; new Decision Desk completes the applications → decisions → compare loop (Amara's seeded roadmap literally references the "offer helper").
+- Key decisions: labeled extremes instead of weighted offer scores (honesty rule); static published FX table (self-hostable); localStorage draft mirror instead of service-worker queue (simple, reliable, no cache invalidation risk).
+- Known notes: FX rates are approximations (labeled in UI); dev server now runs as a detached setsid process started manually this session — if the sandbox restarts it, PRISMA_REV prevents stale-client issues; long-run: consider bumping PRISMA_REV to 3 after any future `prisma generate` if a new model 500s in dev.
+- Next-phase ideas: essay draft side-by-side diff in counselor, accountability partners, roommate matching, PWA service worker for full offline shell, counselor roster workspace (docs/ROADMAP.md).
