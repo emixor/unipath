@@ -31,9 +31,29 @@ const serialize = (r: any, withText: boolean) => ({
   strengths: r.strengths,
   consider: r.consider,
   verdict: r.verdict,
+  annotations: r.annotations
+    ? r.annotations.map((a: any) => ({
+        id: a.id, quote: a.quote, body: a.body, resolved: a.resolved, createdAt: a.createdAt,
+        author: a.author ? { id: a.author.id, name: a.author.name, avatarHue: a.author.avatarHue } : undefined,
+      }))
+    : undefined,
   reviewedAt: r.reviewedAt,
   createdAt: r.createdAt,
 });
+
+/** Whitespace-collapsed search so anchors match across line wraps. */
+const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const findAnchor = (text: string, quote: string): number => {
+  const nt = norm(text), nq = norm(quote);
+  return nq ? nt.indexOf(nq) : -1;
+};
+
+const ANNOTATION_INCLUDE = {
+  annotations: {
+    include: { author: { select: { id: true, name: true, avatarHue: true } } },
+    orderBy: { createdAt: "asc" as const },
+  },
+};
 
 export async function GET(req: NextRequest) {
   const user = await me(req);
@@ -54,6 +74,7 @@ export async function GET(req: NextRequest) {
       include: {
         doc: { select: { id: true, name: true, content: true } },
         student: { select: { id: true, name: true, avatarHue: true } },
+        ...ANNOTATION_INCLUDE,
       },
       orderBy: { createdAt: "desc" },
       take: 30,
@@ -67,6 +88,7 @@ export async function GET(req: NextRequest) {
     include: {
       counselor: { select: { id: true, name: true, avatarHue: true } },
       doc: { select: { id: true, name: true } },
+      ...ANNOTATION_INCLUDE,
     },
     orderBy: { createdAt: "desc" },
     take: 40,
@@ -158,4 +180,62 @@ export async function PATCH(req: NextRequest) {
     },
   });
   return Response.json({ round: serialize(updated, false) });
+}
+
+/* ——— Line-anchored margin notes ————————————————————————————————
+
+   The counselor highlights an exact passage of the shared draft and pins a
+   comment to it. The anchor is honest by construction: the quote must exist
+   verbatim (whitespace-collapsed) in the saved draft at creation time, so a
+   note can never claim the essay says something it doesn't. */
+
+export async function PUT(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+
+  if (b.action === "resolve-annotation" || b.action === "reopen-annotation") {
+    const ann = await db.docAnnotation.findUnique({
+      where: { id: String(b.annotationId ?? "") },
+      include: { round: { select: { studentId: true, counselorId: true } } },
+    });
+    if (!ann) return Response.json({ error: "Annotation not found" }, { status: 404 });
+    const party = user.id === ann.round.counselorId || user.id === ann.round.studentId;
+    if (!party) return Response.json({ error: "Only the student and their counselor can touch these notes" }, { status: 403 });
+    const resolved = b.action === "resolve-annotation";
+    await db.docAnnotation.update({ where: { id: ann.id }, data: { resolved } });
+    return Response.json({ ok: true, resolved });
+  }
+
+  // Add an annotation — the round's counselor only.
+  const roundId = String(b.roundId ?? "");
+  const quote = String(b.quote ?? "").trim().slice(0, 400);
+  const body = String(b.body ?? "").trim().slice(0, 1000);
+  if (!roundId || !quote || !body) return Response.json({ error: "Select a passage and write the note." }, { status: 400 });
+
+  const round = await db.docReview.findUnique({ where: { id: roundId }, include: { doc: true } });
+  if (!round) return Response.json({ error: "Review round not found" }, { status: 404 });
+  if (round.counselorId !== user.id) return Response.json({ error: "This round was addressed to another counselor" }, { status: 403 });
+
+  const text = round.doc?.content ? dec(round.doc.content) : "";
+  if (findAnchor(text, quote) < 0) {
+    return Response.json({ error: "That passage isn't in the saved draft — select text straight from the shared copy." }, { status: 400 });
+  }
+
+  const ann = await db.docAnnotation.create({
+    data: { roundId: round.id, authorId: user.id, quote, body },
+    include: { author: { select: { id: true, name: true, avatarHue: true } } },
+  });
+  return Response.json({ annotation: serialize({ annotations: [ann] }, false).annotations[0] }, { status: 201 });
+}
+
+export async function DELETE(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const ann = await db.docAnnotation.findUnique({ where: { id: String(b.annotationId ?? "") } });
+  if (!ann) return Response.json({ error: "Annotation not found" }, { status: 404 });
+  if (ann.authorId !== user.id) return Response.json({ error: "Only the author can remove a note" }, { status: 403 });
+  await db.docAnnotation.delete({ where: { id: ann.id } });
+  return Response.json({ ok: true });
 }

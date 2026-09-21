@@ -100,7 +100,7 @@ function CostTool({ go }: { go: (v: any) => void }) {
   const [currency, setCurrency] = useState("USD");
 
   const t = parseFloat(tuition) || 0, l = parseFloat(living) || 0, y = parseInt(years) || 1, b = parseFloat(buffer) || 0;
-  const perYear = (t + l) * rate;
+  const perYear = (t + l) * (parseFloat(rate) || 1);
   const total = perYear * y * (1 + b / 100);
   const fmt = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
 

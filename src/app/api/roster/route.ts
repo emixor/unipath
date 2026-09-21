@@ -53,7 +53,10 @@ export async function GET(req: NextRequest) {
     db.wellbeingCheckIn.findMany({ where: { userId: { in: studentIds }, day: { gte: new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10) } }, orderBy: { day: "desc" } }),
     db.docReview.findMany({
       where: { counselorId: user.id, studentId: { in: studentIds } },
-      include: { doc: { select: { name: true } } },
+      include: {
+        doc: { select: { name: true } },
+        _count: { select: { annotations: { where: { resolved: false } } } },
+      },
       orderBy: { createdAt: "desc" },
       take: 60,
     }),
@@ -133,6 +136,7 @@ export async function GET(req: NextRequest) {
       reviews: myReviews.slice(0, 12).map((r) => ({
         id: r.id, docId: r.docId, docName: r.doc.name, requestNote: r.requestNote,
         status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt,
+        openNotes: r._count.annotations,
       })),
       applications: myApps.map((a) => ({
         id: a.id, university: a.university.name, program: a.program, status: a.status,

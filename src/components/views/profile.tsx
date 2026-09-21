@@ -30,9 +30,9 @@ export function ProfileView() {
 
   useEffect(() => {
     if (!user) return;
-    setBio(user.bio); setCity(user.city); setField(user.field); setLevel(user.targetLevel); setStage(user.stage);
+    setBio(user.bio); setCity(user.city); setField(user.field); setLevel(user.targetLevel ?? ""); setStage(user.stage ?? "");
     setVisibility(user.visibility); setMentor(false);
-    api<{ badges: any }>("/api/dashboard").then((r) => { setBadges(r.stats.badges); setStats(r.stats); });
+    api<{ stats: { badges: any } }>("/api/dashboard").then((r: any) => { setBadges(r.stats.badges); setStats(r.stats); });
     api<{ user: any }>("/api/auth").then((r) => { if (r.user) { setVisibility(r.user.visibility); } });
   }, [user?.id]);
 

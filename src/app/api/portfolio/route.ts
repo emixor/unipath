@@ -100,7 +100,7 @@ export async function PUT(req: NextRequest) {
     return Response.json({ error: "Could not parse that file — check the format and try again." }, { status: 400 });
   }
 
-  const created = [];
+  const created: ReturnType<typeof ser>[] = [];
   for (const item of imported.slice(0, 30)) {
     if (!item.title) continue;
     const entry = await db.portfolioEntry.create({ data: { userId: user.id, ...item, highlights: JSON.stringify(item.highlights ?? []) } });

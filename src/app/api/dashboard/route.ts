@@ -107,7 +107,7 @@ export async function GET(req: NextRequest) {
   };
 
   async function rosterSummary() {
-    if (me.role !== "counselor" && me.role !== "admin") return null;
+    if (!me || (me.role !== "counselor" && me.role !== "admin")) return null;
     const links = await db.rosterLink.findMany({ where: { counselorId: me.id }, select: { studentId: true, flag: true } });
     const ids = links.map((l) => l.studentId);
     if (!ids.length) return { students: 0, deadlinesSoon: 0, flagged: 0, notes: 0, next: [] as { name: string; university: string; days: number }[] };

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2, PenLine, CheckCircle2, Hourglass } from "lucide-react";
+import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2, PenLine, CheckCircle2, Hourglass, Quote, RefreshCcw } from "lucide-react";
 
 type Doc = { id: string; name: string; kind: string; content: string; versions: number; updatedAt: string };
 type DocVersion = { content: string; savedAt: string; words: number };
@@ -19,8 +19,10 @@ type ReviewRound = {
   counselor?: { id: string; name: string; avatarHue: number } | null;
   requestNote: string; status: string;
   strengths: string; consider: string; verdict: string;
+  annotations?: Annotation[];
   reviewedAt: string | null; createdAt: string;
 };
+type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
 
 // Offline draft mirror — the $50-phone guarantee: if the connection drops
 // mid-sentence, the unsaved text survives a reload and is offered back.
@@ -65,6 +67,8 @@ export function DocumentsView() {
   const [comparing, setComparing] = useState<number | null>(null);
   const [recovered, setRecovered] = useState<{ content: string; minutes: number } | null>(null);
   const [offline, setOffline] = useState(false);
+  const [pending, setPending] = useState<string[]>(() => Object.keys(readDrafts())); // docs with unsynced drafts
+  const [syncing, setSyncing] = useState(false);
 
   // draft review handoff — rounds on the active doc + who reviews them
   const [rounds, setRounds] = useState<ReviewRound[] | null>(null);
@@ -73,6 +77,28 @@ export function DocumentsView() {
   const [shareOpen, setShareOpen] = useState(false);
   const [shareNote, setShareNote] = useState("");
   const [sharing, setSharing] = useState(false);
+  const [noteBusy, setNoteBusy] = useState<string | null>(null);
+
+  /* Margin notes travel with their round — resolve once the passage is fixed,
+     reopen if a later look shows it still isn't. Either side can toggle. */
+  const toggleAnnotation = async (roundId: string, a: Annotation) => {
+    setNoteBusy(a.id);
+    const optimistic = !a.resolved;
+    setRounds((list) => (list ?? []).map((r) => r.id !== roundId ? r : {
+      ...r, annotations: (r.annotations ?? []).map((x) => x.id === a.id ? { ...x, resolved: optimistic } : x),
+    }));
+    try {
+      await api("/api/doc-reviews", {
+        method: "PUT",
+        body: { action: optimistic ? "resolve-annotation" : "reopen-annotation", annotationId: a.id },
+      });
+    } catch (e: any) {
+      setRounds((list) => (list ?? []).map((r) => r.id !== roundId ? r : {
+        ...r, annotations: (r.annotations ?? []).map((x) => x.id === a.id ? { ...x, resolved: a.resolved } : x),
+      }));
+      toast({ title: "Could not update note", body: e.message, variant: "error" });
+    } finally { setNoteBusy(null); }
+  };
 
   useEffect(() => {
     const upd = () => setOffline(!navigator.onLine);
@@ -81,6 +107,41 @@ export function DocumentsView() {
     window.addEventListener("offline", upd);
     return () => { window.removeEventListener("online", upd); window.removeEventListener("offline", upd); };
   }, []);
+
+  /* The sync queue: drafts whose autosave failed while offline wait in the
+     localStorage mirror and flush automatically the moment the connection is
+     back. Only drafts older than the server's copy are sent — a newer edit
+     from another device wins, never the queue. */
+  const flushQueue = async () => {
+    if (syncing) return;
+    const mirror = readDrafts();
+    const stale = pending.filter((id) => mirror[id]?.content?.trim());
+    if (stale.length === 0) return;
+    setSyncing(true);
+    let sent = 0, skipped = 0;
+    for (const id of stale) {
+      if (active?.id === id && dirty) { skipped++; continue; } // actively typing — keep hands off
+      try {
+        const cur = await api<{ doc: Doc }>(`/api/documents?id=${id}`).then((r) => r.doc).catch(() => null);
+        if (!cur) { clearDraft(id); continue; } // deleted elsewhere — drop it
+        const m = mirror[id];
+        if (m.ts < new Date(cur.updatedAt).getTime()) { skipped++; continue; } // server has newer
+        await api("/api/documents", { method: "PATCH", body: { id, content: m.content } });
+        clearDraft(id); sent++;
+      } catch { /* still offline — the draft stays queued */ }
+    }
+    setPending(Object.keys(readDrafts()));
+    setSyncing(false);
+    if (sent > 0) {
+      await load();
+      toast({ title: `Back online — ${sent} draft${sent === 1 ? "" : "s"} synced`, body: skipped > 0 ? "Drafts written while offline are saved. Some were left alone because a newer version exists." : "Everything you wrote offline is now safe on the server.", variant: "success" });
+    }
+  };
+
+  // auto-flush on reconnect and whenever the app mounts already online
+  useEffect(() => {
+    if (!offline && pending.length > 0) flushQueue();
+  }, [offline]);
 
   const loadHistory = (doc: Doc) => {
     setVersions(null); setHistoryOpen(true); setComparing(null);
@@ -130,15 +191,18 @@ export function DocumentsView() {
       try {
         await api("/api/documents", { method: "PATCH", body: { id: active.id, content } });
         setDirty(false); setSavedAt(new Date().toLocaleTimeString()); clearDraft(active.id);
+        setPending((list) => list.filter((id) => id !== active.id));
       } catch { /* offline — the local mirror keeps the text safe */ }
     }, 4000);
     return () => clearTimeout(t);
   }, [content, dirty, active]);
 
-  // mirror to localStorage as the user types (cheap, sync, survives reload)
+  // mirror to localStorage as the user types (cheap, sync, survives reload) —
+  // the same mirror doubles as the sync queue
   useEffect(() => {
     if (!dirty || !active) return;
     writeDraft(active.id, content);
+    setPending((list) => (list.includes(active.id) ? list : [...list, active.id]));
   }, [content, dirty, active]);
 
   const openDoc = (d: Doc) => {
@@ -170,6 +234,7 @@ export function DocumentsView() {
     if (!active) return;
     await api("/api/documents", { method: "PATCH", body: { id: active.id, content } });
     setDirty(false); setSavedAt(new Date().toLocaleTimeString()); clearDraft(active.id);
+    setPending((list) => list.filter((id) => id !== active.id));
     toast({ title: "Saved — new version stored", body: "Previous text kept in history.", variant: "success" });
   };
 
@@ -191,13 +256,17 @@ export function DocumentsView() {
           )}
           {docs.map((d) => {
             const Icon = KINDS.find((k) => k.id === d.kind)?.icon ?? File;
+            const isPending = pending.includes(d.id);
             return (
               <button key={d.id} onClick={() => openDoc(d)}
                 className={`w-full text-left rounded-xl border p-3.5 transition-colors ${active?.id === d.id ? "border-primary bg-primary/5" : "hairline bg-card hover:bg-secondary/40"}`}>
                 <div className="flex items-center gap-2.5">
                   <Icon size={15} className="text-primary shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium truncate">{d.name}</div>
+                    <div className="text-sm font-medium truncate flex items-center gap-1.5">
+                      {d.name}
+                      {isPending && <span title="Draft written offline — waiting to sync" className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />}
+                    </div>
                     <div className="text-[11px] text-muted-foreground">{KINDS.find((k) => k.id === d.kind)?.label ?? d.kind} · {d.versions} versions · {fmtDate(d.updatedAt)}</div>
                   </div>
                 </div>
@@ -213,11 +282,19 @@ export function DocumentsView() {
                 <Input value={active.name} onChange={(e) => setActive({ ...active, name: e.target.value })}
                   onBlur={async () => { await api("/api/documents", { method: "PATCH", body: { id: active.id, name: active.name } }); load(); }}
                   className="border-0 px-0 h-8 font-medium text-sm focus-visible:ring-0 max-w-[280px]" aria-label="Document name" />
-                <span className="text-[11px] text-muted-foreground ml-auto flex items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground ml-auto flex items-center gap-2">
                   {offline && (
                     <span className="inline-flex items-center gap-1 text-accent font-medium" role="status">
                       <WifiOff size={12} /> offline — drafts stay on this device
                     </span>
+                  )}
+                  {!offline && pending.length > 0 && (
+                    <button onClick={flushQueue} disabled={syncing}
+                      className="inline-flex items-center gap-1 text-accent font-medium hover:opacity-80 transition-opacity"
+                      title="Drafts written while offline will now be sent to the server">
+                      <RefreshCcw size={12} className={syncing ? "animate-spin" : ""} />
+                      {syncing ? "syncing…" : `${pending.length} draft${pending.length === 1 ? "" : "s"} waiting to sync`}
+                    </button>
                   )}
                   {dirty ? (<><span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" /> unsaved — autosaving…</>) : savedAt ? (<>saved {savedAt}</>) : (<><History size={12} /> {active.versions} {active.versions === 1 ? "version" : "versions"}</>)}
                 </span>
@@ -361,6 +438,31 @@ export function DocumentsView() {
                                   {r.verdict && (
                                     <blockquote className="border-l-2 border-primary/50 pl-3 font-serif text-[13.5px] leading-relaxed italic">{r.verdict}</blockquote>
                                   )}
+                                </div>
+                              )}
+                              {(r.annotations?.length ?? 0) > 0 && (
+                                <div className="margin-rail mt-2 rounded-r-lg border-y border-r hairline bg-secondary/40 p-2.5 space-y-2" aria-label="Margin notes on this draft">
+                                  <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground flex items-center gap-1.5">
+                                    <Quote size={10} aria-hidden="true" /> Margin notes
+                                    <span className="normal-case tracking-normal font-normal">· pinned to exact passages, straight from their read</span>
+                                  </div>
+                                      {(r.annotations ?? []).map((a, j) => (
+                                        <div key={a.id} className={"rounded-md border px-2.5 py-2 " + (a.resolved ? "hairline opacity-65" : "border-primary/35 bg-card")}>
+                                          <div className="flex items-start gap-1.5 mb-1">
+                                            <span className="shrink-0 w-4 h-4 grid place-items-center rounded-full bg-primary/10 text-primary text-[9px] font-bold mt-0.5">{j + 1}</span>
+                                            <p className="font-serif italic text-[12px] text-muted-foreground leading-snug flex-1 line-clamp-2">“{a.quote}”</p>
+                                          </div>
+                                          <p className="text-[12.5px] leading-relaxed mb-1.5">{a.body}</p>
+                                          <button
+                                            onClick={() => toggleAnnotation(r.id, a)}
+                                            disabled={noteBusy === a.id}
+                                            className={"inline-flex items-center gap-1 text-[10.5px] transition-colors disabled:opacity-50 " + (a.resolved ? "text-muted-foreground hover:text-primary" : "text-primary font-medium hover:opacity-80")}
+                                            title={a.resolved ? "Reopen — you disagree or it needs another look" : "Mark as addressed once the passage works"}>
+                                            <CheckCircle2 size={11} className={a.resolved ? "text-primary" : ""} />
+                                            {a.resolved ? "Addressed — tap to reopen" : "Mark as addressed"}
+                                          </button>
+                                        </div>
+                                      ))}
                                 </div>
                               )}
                             </li>

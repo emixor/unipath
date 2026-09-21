@@ -13,23 +13,23 @@ export async function GET(req: NextRequest) {
   const other = req.nextUrl.searchParams.get("with");
 
   if (other) {
-    let conv = await db.conversation.findFirst({
+    const found = await db.conversation.findFirst({
       where: { OR: [{ userAId: user.id, userBId: other }, { userAId: other, userBId: user.id }] },
       include: { messages: { orderBy: { createdAt: "asc" }, take: 200, include: { sender: { select: { id: true, name: true, avatarHue: true } } } } },
     });
-    if (!conv) {
+    if (!found) {
       const otherUser = await db.user.findUnique({ where: { id: other } });
       if (!otherUser) return Response.json({ error: "User not found" }, { status: 404 });
-      conv = await db.conversation.create({
+      const created = await db.conversation.create({
         data: { userAId: user.id, userBId: other },
-        include: { messages: true },
       });
+      return Response.json({ conversationId: created.id, messages: [] });
     }
     // mark incoming as read
-    await db.message.updateMany({ where: { conversationId: conv.id, senderId: { not: user.id }, readAt: null }, data: { readAt: new Date() } });
+    await db.message.updateMany({ where: { conversationId: found.id, senderId: { not: user.id }, readAt: null }, data: { readAt: new Date() } });
     return Response.json({
-      conversationId: conv.id,
-      messages: conv.messages.map((m: any) => ({ id: m.id, senderId: m.senderId, sender: m.sender, content: m.content, createdAt: m.createdAt, readAt: m.readAt })),
+      conversationId: found.id,
+      messages: found.messages.map((m: any) => ({ id: m.id, senderId: m.senderId, sender: m.sender, content: m.content, createdAt: m.createdAt, readAt: m.readAt })),
     });
   }
 

@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Landmark, ExternalLink, Search, Filter, PenLine } from "lucide-react";
+import { buildIcs, downloadIcs } from "@/lib/ics";
+import { Landmark, ExternalLink, Search, Filter, PenLine, CalendarPlus } from "lucide-react";
 import type { Scholarship } from "@/lib/types";
 
 export function ScholarshipsView() {
@@ -30,6 +31,26 @@ export function ScholarshipsView() {
     api<{ scholarships: Scholarship[] }>(`/api/scholarships?${sp}`).then((r) => setItems(r.scholarships));
   };
   useEffect(load, [matchedOnly, kind, debounced]);
+
+  /* Mirror of the counselor's caseload export — every dated deadline in the
+     current (filtered) list drops into any calendar app. Exports exactly what
+     you see: change the filters, change the file. */
+  const downloadDeadlines = () => {
+    const dated = (items ?? []).filter((s) => s.deadline);
+    if (dated.length === 0) {
+      toast({ title: "Nothing to export", body: "No deadlines in this list — widen the filters first." });
+      return;
+    }
+    const events = dated.map((s) => ({
+      uid: `sch-${s.id}@unipath`,
+      title: `Scholarship deadline: ${s.name}`,
+      allDayDate: s.deadline!.slice(0, 10),
+      description: `${s.provider} · ${fmtMoney(s.amount)}${s.recurring ? " per year" : " one-time"}. Exported from your UniPath scholarship list.`,
+      location: s.provider,
+    }));
+    downloadIcs(buildIcs(events, "UniPath scholarship deadlines"), "unipath-scholarships.ics");
+    toast({ title: "Calendar downloaded", body: `${events.length} deadline${events.length === 1 ? "" : "s"} as .ics — drops into Google Calendar, Outlook or any ICS app.`, variant: "success" });
+  };
 
   return (
     <div className="py-8 animate-fadein">
@@ -54,6 +75,9 @@ export function ScholarshipsView() {
           <Switch id="matched" checked={matchedOnly} onCheckedChange={setMatchedOnly} />
           <Label htmlFor="matched" className="text-sm cursor-pointer">Eligible for me</Label>
         </div>
+        <Button size="sm" variant="ghost" className="h-10" onClick={downloadDeadlines} title="Export every dated deadline in this list as an .ics file">
+          <CalendarPlus size={14} className="mr-1.5" /> Deadlines calendar
+        </Button>
       </div>
 
       {items === null ? <SkeletonList rows={5} /> :
@@ -77,9 +101,9 @@ export function ScholarshipsView() {
                 )}
                 <p className="text-[13px] text-muted-foreground leading-relaxed mt-3 line-clamp-2">{s.description}</p>
 
-                {s.matchReasons?.length > 0 && (
+                {(s.matchReasons?.length ?? 0) > 0 && (
                   <ul className="mt-3 space-y-1">
-                    {s.matchReasons.slice(0, 3).map((r, i) => (
+                    {s.matchReasons!.slice(0, 3).map((r, i) => (
                       <li key={i} className={`text-xs flex gap-1.5 ${r.startsWith("Needs") || r.includes("restricted") ? "text-destructive" : "text-primary"}`}>
                         <span aria-hidden="true">{r.startsWith("Needs") || r.includes("restricted") ? "✕" : "✓"}</span> {r}
                       </li>

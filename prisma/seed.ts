@@ -630,7 +630,7 @@ What I ask of the committee is a reading of my trajectory, not my start: a stron
   }
 
   // ——— Draft review handoff: a finished round on Amara's essay + one pending ———
-  await db.docReview.create({ data: {
+  const reviewedRound = await db.docReview.create({ data: {
     docId: essayDoc.id, studentId: amara.id, counselorId: sophie.id,
     requestNote: "Be honest about the ending — does the last line earn its place?",
     status: "reviewed",
@@ -639,16 +639,36 @@ What I ask of the committee is a reading of my trajectory, not my start: a stron
     verdict: "This reads like it could only have been written by the person who ran those Saturday lessons — submit it when the VIP sentence is in.",
     reviewedAt: new Date(now0 - 4 * day), createdAt: new Date(now0 - 5 * day),
   } });
+  // Margin notes pinned to exact passages of the finished round — anchors are
+  // real quotes from the draft, so they highlight in the shared text.
+  await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
+    quote: "the affection the grid showed us maybe four hours a day",
+    body: "NEPA love as affection, not complaint — this is the line that makes the opening yours. Keep it exactly as it is.",
+    createdAt: new Date(now0 - 4 * day + 60000) } });
+  await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
+    quote: "it failed eleven times in the workshop before it worked twice on stage",
+    body: "Best sentence in the draft. If word count gets tight anywhere, protect this one first.",
+    createdAt: new Date(now0 - 4 * day + 120000) } });
+  await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
+    quote: "how do you engineer reliability into a grid that was never designed to be reliable",
+    body: "Resolved in round 2 — the VIP sentence now answers this directly. Marking it addressed.",
+    resolved: true, createdAt: new Date(now0 - 3 * day) } });
   await db.docReview.create({ data: {
     docId: essayDoc.id, studentId: amara.id, counselorId: sophie.id,
     requestNote: "Round 2 — I added the VIP sentence. Does the essay hold at 650 words now?",
     status: "requested", createdAt: new Date(now0 - 1 * day),
   } });
-  await db.docReview.create({ data: {
+  const meiRound = await db.docReview.create({ data: {
     docId: meiLoi.id, studentId: mei.id, counselorId: sophie.id,
     requestNote: "Does the why-NOW paragraph read as an excuse or as a plan?",
     status: "requested", createdAt: new Date(now0 - 22 * 3600000),
   } });
+  // A margin note pinned before the full review — it shows on Mei's round
+  // immediately, so feedback arrives while the review is still in progress.
+  await db.docAnnotation.create({ data: { roundId: meiRound.id, authorId: sophie.id,
+    quote: "Our reconciliation job once failed at 2 a.m. because two timezones disagreed about when a day ends",
+    body: "This is the why-NOW paragraph at its best — a concrete failure, then what you did about it. If the whole paragraph were this sentence, the answer would be obvious.",
+    createdAt: new Date(now0 - 20 * 3600000) } });
   await db.notification.create({ data: { userId: sophie.id, kind: "review", title: "Chen Mei-Ling shared a draft for review", body: "“MSc CS letter of intent — ETH” — Does the why-NOW paragraph read as an excuse or as a plan? Find it on your desk.", ref: "roster" } });
   await db.notification.create({ data: { userId: sophie.id, kind: "review", title: "Amara Okafor shared a draft for review", body: "“Common App essay — draft 4” — Round 2, the VIP sentence went in. Find it on your desk.", ref: "roster" } });
   await db.notification.create({ data: { userId: amara.id, kind: "review", title: "Sophie Laurent reviewed “Common App essay — draft 4”", body: "Strengths, revisions and one honest sentence — open your vault to read it.", ref: "documents" } });

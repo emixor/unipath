@@ -1,0 +1,701 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useMemo, useState } from "react";
+     4→import { useApp } from "@/lib/store";
+     5→import { api, fmtDate } from "@/lib/api";
+     6→import { PageBanner, EmptyState, HueAvatar, SkeletonList, Stat, DeadlineChip } from "@/components/ui-extra";
+     7→import { Button } from "@/components/ui/button";
+     8→import { Textarea } from "@/components/ui/textarea";
+     9→import { Input } from "@/components/ui/input";
+    10→import { Label } from "@/components/ui/label";
+    11→import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+    12→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+    13→import { cn } from "@/lib/utils";
+    14→import { buildIcs, downloadIcs } from "@/lib/ics";
+    15→import type { RosterData, RosterStudent } from "@/lib/types";
+    16→import {
+    17→  ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
+    18→  UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
+    19→  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass,
+    20→} from "lucide-react";
+    21→
+    22→/**
+    23→ * Counselor Desk — the caseload workspace (spec §3 counselor role).
+    24→ * Every number is computed live from the student's real workspace; signals
+    25→ * state why they fired; notes and flags are private to this counselor.
+    26→ */
+    27→
+    28→const FLAGS: { id: string; label: string; chip: string; dot: string }[] = [
+    29→  { id: "none", label: "No flag", chip: "bg-secondary text-secondary-foreground", dot: "bg-muted-foreground/40" },
+    30→  { id: "watch", label: "Watch", chip: "bg-amber-500/12 text-amber-700 dark:text-amber-400", dot: "bg-amber-500" },
+    31→  { id: "risk", label: "At risk", chip: "bg-destructive/10 text-destructive", dot: "bg-destructive" },
+    32→  { id: "celebrate", label: "Celebrate", chip: "bg-primary/10 text-primary", dot: "bg-primary" },
+    33→];
+    34→
+    35→const STATUS_COLORS: Record<string, string> = {
+    36→  shortlisted: "bg-muted-foreground/30",
+    37→  researching: "bg-muted-foreground/50",
+    38→  progress: "bg-accent",
+    39→  submitted: "bg-primary",
+    40→  decision: "bg-foreground/70",
+    41→};
+    42→const STATUS_LABELS: Record<string, string> = {
+    43→  shortlisted: "Shortlisted", researching: "Researching", progress: "In progress",
+    44→  submitted: "Submitted", decision: "Decision",
+    45→};
+    46→
+    47→function StatusBar({ byStatus, total }: { byStatus: Record<string, number>; total: number }) {
+    48→  if (!total) return <div className="h-1.5 rounded-full bg-secondary w-full" aria-hidden="true" />;
+    49→  const order = ["shortlisted", "researching", "progress", "submitted", "decision"];
+    50→  return (
+    51→    <div className="flex h-1.5 rounded-full overflow-hidden bg-secondary" role="img"
+    52→      aria-label={order.filter((s) => byStatus[s]).map((s) => `${byStatus[s]} ${STATUS_LABELS[s]}`).join(", ") || "no applications"}>
+    53→      {order.map((s) => byStatus[s] ? (
+    54→        <span key={s} className={cn(STATUS_COLORS[s], "h-full")} style={{ width: `${(byStatus[s] / total) * 100}%` }}
+    55→          title={`${byStatus[s]} ${STATUS_LABELS[s]}`} />
+    56→      ) : null)}
+    57→    </div>
+    58→  );
+    59→}
+    60→
+    61→function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
+    62→  const moodWord = pulse.mood >= 4 ? "steady-bright" : pulse.mood >= 2.5 ? "level" : "heavy";
+    63→  const loadWord = pulse.load >= 4 ? "loaded" : pulse.load >= 2.5 ? "steady" : "light";
+    64→  return (
+    65→    <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground" title={`${pulse.days} check-ins in the last 7 days${pulse.lastNote ? ` — latest note: “${pulse.lastNote}”` : ""}`}>
+    66→      <HeartPulse size={13} className="text-accent shrink-0" aria-hidden="true" />
+    67→      <span>7-day pulse: mood <b className="text-foreground font-semibold tabular-nums">{pulse.mood}</b>/5 ({moodWord}), load <b className="text-foreground font-semibold tabular-nums">{pulse.load}</b>/5 ({loadWord})</span>
+    68→    </div>
+    69→  );
+    70→}
+    71→
+    72→export type ReviewRound = NonNullable<RosterStudent["reviews"]>[number];
+    73→
+    74→function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, expanded, onToggle }: {
+    75→  s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
+    76→  onNote: () => void; onAssign: () => void; onRetract: (taskId: string, studentName: string) => void;
+    77→  onReview: (round: ReviewRound) => void;
+    78→  expanded: boolean; onToggle: () => void;
+    79→}) {
+    80→  const flag = FLAGS.find((f) => f.id === s.flag) ?? FLAGS[0];
+    81→  return (
+    82→    <div className={cn(
+    83→      "border hairline rounded-xl bg-card overflow-hidden transition-all hover:card-shadow motion-safe:hover:-translate-y-0.5",
+    84→      s.flag === "risk" && "border-destructive/30",
+    85→      s.flag === "celebrate" && "border-primary/35",
+    86→    )}>
+    87→      {/* header */}
+    88→      <button onClick={onToggle} aria-expanded={expanded}
+    89→        className="w-full text-left p-4 flex items-start gap-3 hover:bg-secondary/30 transition-colors">
+    90→        <HueAvatar name={s.student.name} hue={s.student.avatarHue} size={42} verified={s.student.verified} />
+    91→        <div className="flex-1 min-w-0">
+    92→          <div className="flex items-center gap-2 flex-wrap">
+    93→            <span className="font-display font-semibold text-[15px] leading-tight">{s.student.name}</span>
+    94→            <span className={cn("inline-flex items-center gap-1 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full", flag.chip)}>
+    95→              <span className={cn("w-1.5 h-1.5 rounded-full", flag.dot)} aria-hidden="true" />{flag.label}
+    96→            </span>
+    97→          </div>
+    98→          <div className="text-[12px] text-muted-foreground mt-0.5 truncate">
+    99→            {s.student.field || "Field undecided"} · {s.student.country}
+   100→            {s.student.grade ? ` · ${s.student.grade}` : ""} · {s.student.stage || "exploring"}
+   101→          </div>
+   102→          <div className="mt-2.5">
+   103→            <StatusBar byStatus={s.stats.byStatus} total={s.stats.apps} />
+   104→          </div>
+   105→        </div>
+   106→        <div className="text-right shrink-0 hidden sm:block">
+   107→          <div className="font-display text-xl font-semibold leading-none tabular-nums">{s.stats.apps}</div>
+   108→          <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">apps</div>
+   109→        </div>
+   110→        {s.reviews.some((r) => r.status === "requested") && (
+   111→          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-2 py-1" title="A shared draft is waiting for your review">
+   112→            <MailOpen size={11} /> draft
+   113→          </span>
+   114→        )}
+   115→        <ChevronDown size={16} className={cn("text-muted-foreground shrink-0 transition-transform mt-1.5", expanded && "rotate-180")} aria-hidden="true" />
+   116→      </button>
+   117→
+   118→      {/* measured rail */}
+   119→      <div className="px-4 pb-3 grid grid-cols-2 md:grid-cols-4 gap-2.5 text-[11.5px]">
+   120→        <div className="flex items-center gap-1.5 min-w-0" title="Next deadline (live from their Command Center)">
+   121→          <CalendarDays size={13} className="text-accent shrink-0" aria-hidden="true" />
+   122→          {s.nextDeadline ? (
+   123→            <span className="truncate">next: {s.nextDeadline.university.length > 22 ? s.nextDeadline.university.slice(0, 22) + "…" : s.nextDeadline.university} · <b className="tabular-nums">{s.nextDeadline.days}d</b></span>
+   124→          ) : <span className="text-muted-foreground">no deadlines set</span>}
+   125→        </div>
+   126→        <div className="flex items-center gap-1.5" title="Open tasks / overdue">
+   127→          <ListTodo size={13} className="text-primary shrink-0" aria-hidden="true" />
+   128→          <span className="tabular-nums">{s.stats.openTasks} open{s.stats.overdueTasks ? `, ${s.stats.overdueTasks} overdue` : ""}</span>
+   129→        </div>
+   130→        <div className="flex items-center gap-1.5" title="Documents in their vault (count only — contents stay encrypted to them)">
+   131→          <FileLock2 size={13} className="text-primary shrink-0" aria-hidden="true" />
+   132→          <span className="tabular-nums">{s.stats.docs} doc{s.stats.docs === 1 ? "" : "s"}</span>
+   133→        </div>
+   134→        <div className="flex items-center gap-1.5" title="Offers on their Decision Desk">
+   135→          <Sparkle size={13} className="text-accent shrink-0" aria-hidden="true" />
+   136→          <span className="tabular-nums">{s.stats.offers} offer{s.stats.offers === 1 ? "" : "s"}</span>
+   137→        </div>
+   138→      </div>
+   139→
+   140→      {/* signals — each states why it fired */}
+   141→      {s.signals.length > 0 && (
+   142→        <div className="px-4 pb-3 space-y-1">
+   143→          {s.signals.map((sig, i) => (
+   144→            <div key={i} className="flex items-start gap-1.5 text-[11.5px] text-amber-700 dark:text-amber-400">
+   145→              <Flag size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+   146→              <span>Measured: {sig}</span>
+   147→            </div>
+   148→          ))}
+   149→        </div>
+   150→      )}
+   151→
+   152→      {s.pulse && <div className="px-4 pb-3"><PulseDots pulse={s.pulse} /></div>}
+   153→
+   154→      {expanded && (
+   155→        <div className="border-t hairline px-4 py-3.5 space-y-3 bg-secondary/20 animate-fadein">
+   156→          {/* applications */}
+   157→          {s.applications.length > 0 ? (
+   158→            <div>
+   159→              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Applications, live from their Command Center</div>
+   160→              <div className="space-y-1.5 max-h-44 overflow-y-auto grabbing-scroll pr-1">
+   161→                {s.applications.map((a) => {
+   162→                  const days = a.deadline ? Math.ceil((+new Date(a.deadline) - Date.now()) / 86400000) : null;
+   163→                  return (
+   164→                    <div key={a.id} className="flex items-center gap-2 text-[12.5px] bg-card border hairline rounded-lg px-2.5 py-1.5">
+   165→                      <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", STATUS_COLORS[a.status] ?? "bg-muted-foreground/40")} title={STATUS_LABELS[a.status] ?? a.status} aria-hidden="true" />
+   166→                      <span className="font-medium truncate">{a.university}</span>
+   167→                      <span className="text-muted-foreground truncate hidden md:inline">· {a.program}</span>
+   168→                      <span className="ml-auto flex items-center gap-2 shrink-0">
+   169→                        {a.decision !== "none" && <span className="text-[10.5px] font-semibold text-primary uppercase tracking-wide">{a.decision}</span>}
+   170→                        {days != null && <DeadlineChip days={days} />}
+   171→                      </span>
+   172→                    </div>
+   173→                  );
+   174→                })}
+   175→              </div>
+   176→            </div>
+   177→          ) : (
+   178→            <div className="text-[12.5px] text-muted-foreground">No applications yet — a good first conversation topic.</div>
+   179→          )}
+   180→
+   181→          {/* open tasks — live from their workspace, with assignment provenance */}
+   182→          <div>
+   183→            <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Open tasks · live from their workspace</div>
+   184→            {s.tasks.length === 0 ? (
+   185→              <p className="text-[12.5px] text-muted-foreground mb-1">No open tasks — assign one below if you agreed on next steps.</p>
+   186→            ) : (
+   187→              <div className="space-y-1.5 max-h-40 overflow-y-auto grabbing-scroll pr-1">
+   188→                {s.tasks.map((t) => (
+   189→                  <div key={t.id} className={cn("flex items-center gap-2 text-[12.5px] border hairline rounded-lg px-2.5 py-1.5 bg-card", t.assignedById === me.id && "border-accent/40 bg-accent/4")}>
+   190→                    {t.assignedBy ? <UserCheck size={12} className="text-accent shrink-0" aria-hidden="true" /> : <ListTodo size={12} className="text-muted-foreground shrink-0" aria-hidden="true" />}
+   191→                    <span className="font-medium truncate flex-1">{t.title}</span>
+   192→                    {t.due && <span className="text-[10.5px] text-muted-foreground shrink-0 tabular-nums">due {fmtDate(t.due, true)}</span>}
+   193→                    <span className={cn("text-[10px] shrink-0 uppercase tracking-wide", t.assignedById === me.id ? "text-accent font-semibold" : "text-muted-foreground")}>
+   194→                      {t.assignedById === me.id ? "you assigned" : t.assignedBy ? `by ${t.assignedBy.split(" ")[0]}` : "their own"}
+   195→                    </span>
+   196→                    {t.assignedById === me.id && (
+   197→                      <button onClick={() => onRetract(t.id, s.student.name)} className="shrink-0 text-muted-foreground/60 hover:text-destructive transition-colors" title="Retract this assignment" aria-label={`Retract task ${t.title}`}>
+   198→                        <XIcon size={12} />
+   199→                      </button>
+   200→                    )}
+   201→                  </div>
+   202→                ))}
+   203→              </div>
+   204→            )}
+   205→          </div>
+   206→
+   207→          {/* shared drafts — the review handoff (student-initiated, read-only) */}
+   208→          {s.reviews.length > 0 && (
+   209→            <div>
+   210→              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Shared drafts · they asked you to read</div>
+   211→              <div className="space-y-1.5 max-h-44 overflow-y-auto grabbing-scroll pr-1">
+   212→                {s.reviews.map((r) => (
+   213→                  <div key={r.id} className={cn("flex items-center gap-2 text-[12.5px] border rounded-lg px-2.5 py-2 bg-card", r.status === "requested" ? "border-accent/45 bg-accent/4" : "hairline")}>
+   214→                    <MailOpen size={12} className={cn("shrink-0", r.status === "requested" ? "text-accent" : "text-muted-foreground")} aria-hidden="true" />
+   215→                    <span className="font-medium truncate flex-1" title={r.docName}>{r.docName}</span>
+   216→                    {r.status === "requested" ? (
+   217→                      <>
+   218→                        <span className="text-[10px] text-muted-foreground shrink-0 hidden md:inline">{r.requestNote ? "\u201C" + r.requestNote.slice(0, 40) + (r.requestNote.length > 40 ? "\u2026" : "") + "\u201D" : "no note"}</span>
+   219→                        <Button size="sm" variant="outline" className="h-6.5 px-2.5 text-[11px] shrink-0 border-accent/50 text-accent hover:bg-accent/10" onClick={() => onReview(r)}>
+   220→                          <PenLine size={11} className="mr-1" /> Review
+   221→                        </Button>
+   222→                      </>
+   223→                    ) : (
+   224→                      <span className="text-[10px] font-semibold uppercase tracking-wide text-primary shrink-0 inline-flex items-center gap-1">
+   225→                        <CheckCircle2 size={11} /> reviewed
+   226→                      </span>
+   227→                    )}
+   228→                  </div>
+   229→                ))}
+   230→              </div>
+   231→            </div>
+   232→          )}
+   233→
+   234→          {/* notes */}
+   235→          <div>
+   236→            <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Your session notes · private to you</div>
+   237→            {s.notes.length === 0 ? (
+   238→              <p className="text-[12.5px] text-muted-foreground mb-2">No notes yet. Meeting notes, agreed next steps, context for next time.</p>
+   239→            ) : (
+   240→              <div className="space-y-1.5 max-h-40 overflow-y-auto grabbing-scroll pr-1">
+   241→                {s.notes.map((n) => (
+   242→                  <div key={n.id} className={cn("text-[12.5px] border hairline rounded-lg px-2.5 py-2 leading-relaxed bg-card", n.pinned && "border-accent/40")}>
+   243→                    <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mb-0.5">
+   244→                      {n.pinned && <><Pin size={10} className="text-accent" aria-hidden="true" /><span className="text-accent font-semibold uppercase tracking-wide">pinned</span> ·</>}
+   245→                      <span>{fmtDate(n.createdAt, true)}</span>
+   246→                    </div>
+   247→                    {n.body}
+   248→                  </div>
+   249→                ))}
+   250→              </div>
+   251→            )}
+   252→          </div>
+   253→        </div>
+   254→      )}
+   255→
+   256→      {/* actions */}
+   257→      <div className="border-t hairline px-4 py-2.5 flex items-center gap-2 flex-wrap">
+   258→        <Select value={s.flag} onValueChange={onFlag}>
+   259→          <SelectTrigger size="sm" className="h-8 w-[132px] text-[12px]" aria-label={`Flag for ${s.student.name}`}>
+   260→            <Flag size={12} className="text-muted-foreground" />
+   261→            <SelectValue />
+   262→          </SelectTrigger>
+   263→          <SelectContent>{FLAGS.map((f) => <SelectItem key={f.id} value={f.id}>{f.label}</SelectItem>)}</SelectContent>
+   264→        </Select>
+   265→        <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onNote}>
+   266→          <StickyNote size={13} /> Note
+   267→        </Button>
+   268→        <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onAssign}>
+   269→          <ListTodo size={13} /> Assign task
+   270→        </Button>
+   271→        <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={onToggle} aria-expanded={expanded}>
+   272→          {expanded ? "Collapse" : "Details"}
+   273→          <ChevronDown size={13} className={cn("transition-transform", expanded && "rotate-180")} />
+   274→        </Button>
+   275→      </div>
+   276→    </div>
+   277→  );
+   278→}
+   279→
+   280→export function RosterView() {
+   281→  const { toast, go, user } = useApp();
+   282→  const [data, setData] = useState<RosterData | null>(null);
+   283→  const [error, setError] = useState("");
+   284→  const [expanded, setExpanded] = useState<string | null>(null);
+   285→  const [q, setQ] = useState("");
+   286→  const [flagFilter, setFlagFilter] = useState("all");
+   287→
+   288→  // note dialog
+   289→  const [noteFor, setNoteFor] = useState<RosterStudent | null>(null);
+   290→  const [noteBody, setNoteBody] = useState("");
+   291→  const [notePinned, setNotePinned] = useState(false);
+   292→  const [savingNote, setSavingNote] = useState(false);
+   293→
+   294→  // assign task dialog
+   295→  const [assignFor, setAssignFor] = useState<RosterStudent | null>(null);
+   296→  const [taskTitle, setTaskTitle] = useState("");
+   297→  const [taskDetail, setTaskDetail] = useState("");
+   298→  const [taskDue, setTaskDue] = useState("");
+   299→  const [taskEst, setTaskEst] = useState("");
+   300→  const [taskApp, setTaskApp] = useState("");
+   301→  const [savingTask, setSavingTask] = useState(false);
+   302→
+   303→  // review draft dialog — read the shared text, answer with a structured review
+   304→  const [reviewFor, setReviewFor] = useState<{ round: ReviewRound; student: RosterStudent } | null>(null);
+   305→  const [reviewText, setReviewText] = useState<string | null>(null);
+   306→  const [revStrengths, setRevStrengths] = useState("");
+   307→  const [revConsider, setRevConsider] = useState("");
+   308→  const [revVerdict, setRevVerdict] = useState("");
+   309→  const [savingReview, setSavingReview] = useState(false);
+   310→
+   311→  // add student dialog
+   312→  const [addOpen, setAddOpen] = useState(false);
+   313→  const [addQ, setAddQ] = useState("");
+   314→
+   315→  const load = () => api<RosterData>("/api/roster")
+   316→    .then((r) => { setData(r); setError(""); })
+   317→    .catch((e: any) => setError(e?.message ?? "Could not load your caseload"));
+   318→  useEffect(() => { load(); }, []);
+   319→
+   320→  const filtered = useMemo(() => {
+   321→    if (!data) return [];
+   322→    let list = data.students;
+   323→    if (flagFilter !== "all") list = list.filter((s) => s.flag === flagFilter);
+   324→    if (q.trim()) {
+   325→      const t = q.toLowerCase();
+   326→      list = list.filter((s) =>
+   327→        s.student.name.toLowerCase().includes(t) ||
+   328→        s.student.country.toLowerCase().includes(t) ||
+   329→        s.student.field.toLowerCase().includes(t));
+   330→    }
+   331→    // Flagged first, then next deadline, then name — triage order.
+   332→    const rank: Record<string, number> = { risk: 0, watch: 1, none: 2, celebrate: 3 };
+   333→    return [...list].sort((a, b) =>
+   334→      (rank[a.flag] - rank[b.flag]) ||
+   335→      ((a.nextDeadline?.days ?? 999) - (b.nextDeadline?.days ?? 999)) ||
+   336→      a.student.name.localeCompare(b.student.name));
+   337→  }, [data, q, flagFilter]);
+   338→
+   339→  const suggestable = useMemo(() => {
+   340→    if (!data || !addQ.trim()) return data?.suggestable ?? [];
+   341→    const t = addQ.toLowerCase();
+   342→    return data.suggestable.filter((p) => p.name.toLowerCase().includes(t) || p.country.toLowerCase().includes(t) || p.field.toLowerCase().includes(t));
+   343→  }, [data, addQ]);
+   344→
+   345→  const setFlag = async (s: RosterStudent, flag: string) => {
+   346→    setData((d) => d ? { ...d, students: d.students.map((x) => (x.linkId === s.linkId ? { ...x, flag } : x)) } : d);
+   347→    try {
+   348→      await api("/api/roster", { method: "POST", body: { action: "flag", studentId: s.student.id, flag } });
+   349→      if (flag === "celebrate") toast({ title: `Celebrating ${s.student.name}`, body: "Deserved. Say it to their face too.", variant: "success" });
+   350→    } catch (e: any) {
+   351→      toast({ title: "Could not set flag", body: e.message, variant: "error" });
+   352→      load();
+   353→    }
+   354→  };
+   355→
+   356→  const saveNote = async () => {
+   357→    if (!noteFor || !noteBody.trim()) return;
+   358→    setSavingNote(true);
+   359→    try {
+   360→      await api("/api/roster", { method: "POST", body: { action: "note", studentId: noteFor.student.id, body: noteBody, pinned: notePinned } });
+   361→      setNoteFor(null); setNoteBody(""); setNotePinned(false);
+   362→      await load();
+   363→      toast({ title: "Note saved", body: "Only you can read your notes — students never see this panel.", variant: "success" });
+   364→    } catch (e: any) {
+   365→      toast({ title: "Could not save note", body: e.message, variant: "error" });
+   366→    } finally { setSavingNote(false); }
+   367→  };
+   368→
+   369→  const assignTask = async () => {
+   370→    if (!assignFor || !taskTitle.trim()) return;
+   371→    setSavingTask(true);
+   372→    try {
+   373→      await api("/api/roster", {
+   374→        method: "POST",
+   375→        body: {
+   376→          action: "task", studentId: assignFor.student.id, title: taskTitle, detail: taskDetail,
+   377→          due: taskDue || null, estimateMins: Number(taskEst) || 0, applicationId: taskApp || null,
+   378→        },
+   379→      });
+   380→      setAssignFor(null); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp("");
+   381→      await load();
+   382→      toast({ title: "Task assigned", body: `${assignFor.student.name} will see it in their Command Center — with your name on it.`, variant: "success" });
+   383→    } catch (e: any) {
+   384→      toast({ title: "Could not assign task", body: e.message, variant: "error" });
+   385→    } finally { setSavingTask(false); }
+   386→  };
+   387→
+   388→  const retractTask = async (taskId: string, studentName: string) => {
+   389→    try {
+   390→      await api("/api/roster", { method: "DELETE", body: { taskId } });
+   391→      await load();
+   392→      toast({ title: "Assignment retracted", body: `Removed from ${studentName}'s list before they started it.` });
+   393→    } catch (e: any) {
+   394→      toast({ title: "Could not retract", body: e.message, variant: "error" });
+   395→    }
+   396→  };
+   397→
+   398→  const openReview = (round: ReviewRound, student: RosterStudent) => {
+   399→    setReviewFor({ round, student });
+   400→    setReviewText(null); setRevStrengths(""); setRevConsider(""); setRevVerdict("");
+   401→    // Read-only text lives server-side; the roster link is the permission.
+   402→    api<{ rounds: { id: string; content: string; docWords?: number }[] }>(`/api/doc-reviews?studentId=${student.student.id}`)
+   403→      .then((r) => setReviewText(r.rounds.find((x) => x.id === round.id)?.content ?? ""))
+   404→      .catch(() => setReviewText(""));
+   405→  };
+   406→
+   407→  const submitReview = async () => {
+   408→    if (!reviewFor) return;
+   409→    setSavingReview(true);
+   410→    try {
+   411→      await api("/api/doc-reviews", {
+   412→        method: "PATCH",
+   413→        body: { id: reviewFor.round.id, strengths: revStrengths, consider: revConsider, verdict: revVerdict },
+   414→      });
+   415→      const name = reviewFor.student.student.name;
+   416→      setReviewFor(null);
+   417→      await load();
+   418→      toast({ title: "Review sent", body: `${name} will find it attached to the draft in their vault.`, variant: "success" });
+   419→    } catch (e: any) {
+   420→      toast({ title: "Could not send review", body: e.message, variant: "error" });
+   421→    } finally { setSavingReview(false); }
+   422→  };
+   423→
+   424→  const downloadDigest = () => {
+   425→    if (!data) return;
+   426→    const events = data.students.flatMap((s) =>
+   427→      s.applications
+   428→        .filter((a) => a.deadline && a.status !== "decision")
+   429→        .map((a) => ({
+   430→          uid: `roster-${a.id}@unipath`,
+   431→          title: `Deadline: ${s.student.name} — ${a.university}`,
+   432→          allDayDate: a.deadline!.slice(0, 10),
+   433→          description: `${a.program} · status: ${a.status.replace("progress", "in progress")} · student: ${s.student.name}${s.student.field ? ` (${s.student.field})` : ""}. Exported from your UniPath caseload.`,
+   434→          location: a.university,
+   435→        }))
+   436→    );
+   437→    if (events.length === 0) {
+   438→      toast({ title: "Nothing to export", body: "No dated application deadlines on your desk right now." });
+   439→      return;
+   440→    }
+   441→    downloadIcs(buildIcs(events, "UniPath caseload deadlines"), "unipath-caseload.ics");
+   442→    toast({ title: "Calendar downloaded", body: `${events.length} deadline${events.length === 1 ? "" : "s"} as .ics — drops into Google Calendar, Outlook or any ICS app.`, variant: "success" });
+   443→  };
+   444→
+   445→  const addStudent = async (id: string, name: string) => {
+   446→    try {
+   447→      await api("/api/roster", { method: "POST", body: { action: "link", studentId: id } });
+   448→      await load();
+   449→      toast({ title: `${name} added to your caseload`, body: "Their stats fill in as they use UniPath.", variant: "success" });
+   450→    } catch (e: any) {
+   451→      toast({ title: "Could not add student", body: e.message, variant: "error" });
+   452→    }
+   453→  };
+   454→
+   455→  if (error) {
+   456→    return (
+   457→      <div className="py-8">
+   458→        <PageBanner kicker="Path · Counselor desk" title="Your caseload" lede="A quiet workspace for guiding students." />
+   459→        <EmptyState icon={ClipboardList} title="This desk is for counselor accounts"
+   460→          body={error} />
+   461→      </div>
+   462→    );
+   463→  }
+   464→
+   465→  return (
+   466→    <div className="py-8 animate-fadein">
+   467→      <PageBanner kicker="Desk · Counselor workspace" title="Every caseload is a small classroom."
+   468→        lede="Live stats from each student's real workspace — deadlines, tasks, documents, offers. Flags and notes are yours alone; students never see them.">
+   469→        <div className="flex items-center gap-2 mt-4">
+   470→          <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add student</Button>
+   471→          <Button size="sm" variant="ghost" onClick={() => go("messages")}><MessageCircle size={14} /> Message a student</Button>
+   472→          <Button size="sm" variant="ghost" onClick={downloadDigest} title="Export every dated deadline on your caseload as an .ics file">
+   473→            <CalendarPlus size={14} /> Deadlines calendar
+   474→          </Button>
+   475→          <Button size="sm" variant="ghost" onClick={() => window.print()} className="hidden lg:inline-flex">
+   476→            <Printer size={14} /> Print caseload digest
+   477→          </Button>
+   478→        </div>
+   479→      </PageBanner>
+   480→
+   481→      {!data ? (
+   482→        <div className="space-y-3"><SkeletonList rows={5} /></div>
+   483→      ) : (
+   484→        <>
+   485→          {/* summary rail */}
+   486→          <div className="grid grid-cols-2 md:grid-cols-5 gap-x-8 gap-y-4 border hairline rounded-xl bg-card px-5 py-4 mb-6">
+   487→            <Stat value={data.summary.students} label="students" />
+   488→            <Stat value={data.summary.appsInFlight} label="apps in flight" />
+   489→            <Stat value={data.summary.deadlinesSoon} label="deadlines ≤ 14 d" accent={data.summary.deadlinesSoon > 0} />
+   490→            <Stat value={data.summary.flagged} label="flagged" accent={data.summary.flagged > 0} />
+   491→            <Stat value={data.summary.totalOffers} label="offers on desks" />
+   492→          </div>
+   493→
+   494→          {/* filters */}
+   495→          <div className="flex flex-wrap items-center gap-3 mb-5">
+   496→            <div className="relative flex-1 min-w-[200px] max-w-md">
+   497→              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+   498→              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your caseload…" className="pl-9 h-10" aria-label="Search caseload" />
+   499→            </div>
+   500→            <Select value={flagFilter} onValueChange={setFlagFilter}>
+   501→              <SelectTrigger className="h-10 w-[170px]" aria-label="Filter by flag"><SelectValue /></SelectTrigger>
+   502→              <SelectContent>
+   503→                <SelectItem value="all">All students</SelectItem>
+   504→                {FLAGS.slice(1).map((f) => <SelectItem key={f.id} value={f.id}>{f.label} only</SelectItem>)}
+   505→              </SelectContent>
+   506→            </Select>
+   507→            <span className="text-[12px] text-muted-foreground ml-auto tabular-nums">{filtered.length} of {data.students.length} shown</span>
+   508→          </div>
+   509→
+   510→          {/* student cards */}
+   511→          {data.students.length === 0 ? (
+   512→            <EmptyState icon={Inbox} title="Your desk is waiting for its first student"
+   513→              body="Add students you advise. Their deadlines, tasks and documents count in — always live from their own workspace, never a copy."
+   514→              action={<Button onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add your first student</Button>} />
+   515→          ) : filtered.length === 0 ? (
+   516→            <EmptyState compact icon={Search} title="Nobody matches that filter" body="Try a different flag or clear the search." />
+   517→          ) : (
+   518→            <div className="grid gap-4 lg:grid-cols-2 items-start">
+   519→              {filtered.map((s) => (
+   520→                <StudentCard key={s.linkId} s={s}
+   521→                  me={{ id: user?.id ?? "", name: user?.name ?? "" }}
+   522→                  expanded={expanded === s.linkId}
+   523→                  onToggle={() => setExpanded(expanded === s.linkId ? null : s.linkId)}
+   524→                  onFlag={(flag) => setFlag(s, flag)}
+   525→                  onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
+   526→                  onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
+   527→                  onRetract={retractTask}
+   528→                  onReview={(round) => openReview(round, s)}
+   529→                />
+   530→              ))}
+   531→            </div>
+   532→          )}
+   533→
+   534→          <p className="text-[11.5px] text-muted-foreground mt-6 max-w-2xl leading-relaxed">
+   535→            Privacy model: you see counts and dates, never document contents or private notes. Wellbeing pulse appears only
+   536→            for students who use the check-in themselves and haven't marked wellbeing private in their settings, averaged
+   537→            over seven days. Signals are computed by explicit rules and always state why they fired — nothing here is a
+   538→            hidden score.
+   539→          </p>
+   540→        </>
+   541→      )}
+   542→
+   543→      {/* note dialog */}
+   544→      <Dialog open={!!noteFor} onOpenChange={(o) => !o && setNoteFor(null)}>
+   545→        <DialogContent className="sm:max-w-lg">
+   546→          <DialogHeader>
+   547→            <DialogTitle className="font-display">Session note — {noteFor?.student.name}</DialogTitle>
+   548→            <DialogDescription>Private to you. Students and other counselors never see these.</DialogDescription>
+   549→          </DialogHeader>
+   550→          <Textarea value={noteBody} onChange={(e) => setNoteBody(e.target.value)} rows={5}
+   551→            placeholder="What did you agree on? What should future-you remember before the next session?" aria-label="Note body" />
+   552→          <label className="flex items-center gap-2 text-[13px] text-muted-foreground cursor-pointer">
+   553→            <input type="checkbox" checked={notePinned} onChange={(e) => setNotePinned(e.target.checked)}
+   554→              className="accent-[hsl(var(--primary))] w-4 h-4" />
+   555→            Pin to the top of their notes
+   556→          </label>
+   557→          <DialogFooter>
+   558→            <Button variant="ghost" onClick={() => setNoteFor(null)}>Cancel</Button>
+   559→            <Button onClick={saveNote} disabled={!noteBody.trim() || savingNote}>
+   560→              {savingNote ? "Saving…" : "Save note"}
+   561→            </Button>
+   562→          </DialogFooter>
+   563→        </DialogContent>
+   564→      </Dialog>
+   565→
+   566→      {/* assign task dialog */}
+   567→      <Dialog open={!!assignFor} onOpenChange={(o) => !o && setAssignFor(null)}>
+   568→        <DialogContent className="sm:max-w-lg">
+   569→          <DialogHeader>
+   570→            <DialogTitle className="font-display">Assign a task — {assignFor?.student.name}</DialogTitle>
+   571→            <DialogDescription>
+   572→              Lands in their Command Center with your name on it, plus a notification. They own the task — only they can tick it off.
+   573→            </DialogDescription>
+   574→          </DialogHeader>
+   575→          <div className="space-y-3">
+   576→            <div className="space-y-1.5">
+   577→              <Label htmlFor="at-title">What needs doing</Label>
+   578→              <Input id="at-title" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)}
+   579→                placeholder="e.g. Send me a draft of the ASU scholarship essay before Friday" autoFocus />
+   580→            </div>
+   581→            <div className="space-y-1.5">
+   582→              <Label htmlFor="at-detail">Context (optional)</Label>
+   583→              <Textarea id="at-detail" value={taskDetail} onChange={(e) => setTaskDetail(e.target.value)} rows={2}
+   584→                placeholder="Why it matters, what good looks like, anything they should read first." />
+   585→            </div>
+   586→            <div className="grid grid-cols-2 gap-2">
+   587→              <div className="space-y-1.5">
+   588→                <Label htmlFor="at-due">Due</Label>
+   589→                <Input id="at-due" type="datetime-local" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+   590→              </div>
+   591→              <div className="space-y-1.5">
+   592→                <Label htmlFor="at-est">Est. minutes</Label>
+   593→                <Input id="at-est" type="number" min={0} value={taskEst} onChange={(e) => setTaskEst(e.target.value)} placeholder="e.g. 45" />
+   594→              </div>
+   595→            </div>
+   596→            {assignFor && assignFor.applications.length > 0 && (
+   597→              <div className="space-y-1.5">
+   598→                <Label>Link to one of their applications (optional)</Label>
+   599→                <Select value={taskApp} onValueChange={setTaskApp}>
+   600→                  <SelectTrigger><SelectValue placeholder="No linked application" /></SelectTrigger>
+   601→                  <SelectContent>
+   602→                    <SelectItem value="none">No linked application</SelectItem>
+   603→                    {assignFor.applications.map((a) => <SelectItem key={a.id} value={a.id}>{a.university} — {a.program}</SelectItem>)}
+   604→                  </SelectContent>
+   605→                </Select>
+   606→              </div>
+   607→            )}
+   608→          </div>
+   609→          <DialogFooter>
+   610→            <Button variant="ghost" onClick={() => setAssignFor(null)}>Cancel</Button>
+   611→            <Button onClick={assignTask} disabled={!taskTitle.trim() || savingTask}>
+   612→              {savingTask ? "Assigning…" : "Assign task"}
+   613→            </Button>
+   614→          </DialogFooter>
+   615→        </DialogContent>
+   616→      </Dialog>
+   617→
+   618→      {/* review draft dialog — read-only shared text + structured review */}
+   619→      <Dialog open={!!reviewFor} onOpenChange={(o) => !o && setReviewFor(null)}>
+   620→        <DialogContent className="sm:max-w-2xl">
+   621→          <DialogHeader>
+   622→            <DialogTitle className="font-display">Review “{reviewFor?.round.docName}”</DialogTitle>
+   623→            <DialogDescription>
+   624→              {reviewFor?.student.student.name} shared this draft read-only — you can read it, never edit their vault. Answer with what works, what to revise, and one honest sentence.
+   625→            </DialogDescription>
+   626→          </DialogHeader>
+   627→          {reviewFor?.round.requestNote && (
+   628→            <div className="rounded-lg border border-accent/35 bg-accent/6 px-3.5 py-2.5 text-[13px] leading-relaxed">
+   629→              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent block mb-0.5">They asked</span>
+   630→              “{reviewFor.round.requestNote}”
+   631→            </div>
+   632→          )}
+   633→          <div className="rounded-lg border hairline bg-secondary/25 max-h-52 overflow-y-auto grabbing-scroll p-3.5">
+   634→            {reviewText === null ? (
+   635→              <div className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-3.5 rounded bg-secondary/70 animate-pulse" style={{ width: `${94 - i * 11}%` }} />)}</div>
+   636→            ) : (
+   637→              <p className="font-serif text-[13px] leading-[1.8] whitespace-pre-wrap">{reviewText || "The draft is empty."}</p>
+   638→            )}
+   639→          </div>
+   640→          <div className="space-y-3">
+   641→            <div className="space-y-1.5">
+   642→              <Label htmlFor="rv-strengths">What already works</Label>
+   643→              <Textarea id="rv-strengths" value={revStrengths} onChange={(e) => setRevStrengths(e.target.value)} rows={2}
+   644→                placeholder="Name the moments that land — so they keep them." />
+   645→            </div>
+   646→            <div className="space-y-1.5">
+   647→              <Label htmlFor="rv-consider">What to revise</Label>
+   648→              <Textarea id="rv-consider" value={revConsider} onChange={(e) => setRevConsider(e.target.value)} rows={2}
+   649→                placeholder="Be concrete: point at sentences, suggest directions. Never write it for them." />
+   650→            </div>
+   651→            <div className="space-y-1.5">
+   652→              <Label htmlFor="rv-verdict" className="flex items-center gap-2">
+   653→                One honest sentence
+   654→                <span className="text-[10px] font-normal text-muted-foreground uppercase tracking-wide">no admission predictions</span>
+   655→              </Label>
+   656→              <Input id="rv-verdict" value={revVerdict} onChange={(e) => setRevVerdict(e.target.value)}
+   657→                placeholder="e.g. The generator story is yours — spend more of the word count inside it." />
+   658→            </div>
+   659→          </div>
+   660→          <DialogFooter>
+   661→            <Button variant="ghost" onClick={() => setReviewFor(null)}>Cancel</Button>
+   662→            <Button onClick={submitReview} disabled={savingReview || (!revStrengths.trim() && !revConsider.trim() && !revVerdict.trim())}>
+   663→              {savingReview ? "Sending…" : "Send review"}
+   664→            </Button>
+   665→          </DialogFooter>
+   666→        </DialogContent>
+   667→      </Dialog>
+   668→
+   669→      {/* add student dialog */}
+   670→      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+   671→        <DialogContent className="sm:max-w-lg">
+   672→          <DialogHeader>
+   673→            <DialogTitle className="font-display">Add a student to your caseload</DialogTitle>
+   674→            <DialogDescription>They'll get a gentle notification. You'll only ever see counts and dates — never their vault contents.</DialogDescription>
+   675→          </DialogHeader>
+   676→          <div className="relative">
+   677→            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+   678→            <Input value={addQ} onChange={(e) => setAddQ(e.target.value)} placeholder="Search by name, country or field…" className="pl-9" aria-label="Search students" />
+   679→          </div>
+   680→          <div className="max-h-72 overflow-y-auto grabbing-scroll divide-y hairline -mx-2">
+   681→            {suggestable.length === 0 ? (
+   682→              <p className="text-[13px] text-muted-foreground px-2 py-6 text-center">No matches. Students appear here once they join UniPath.</p>
+   683→            ) : suggestable.map((p) => (
+   684→              <div key={p.id} className="flex items-center gap-3 px-2 py-2.5">
+   685→                <HueAvatar name={p.name} hue={p.avatarHue} size={34} />
+   686→                <div className="min-w-0 flex-1">
+   687→                  <div className="text-[13.5px] font-medium truncate">{p.name}</div>
+   688→                  <div className="text-[11.5px] text-muted-foreground truncate">{p.field || "Undecided"} · {p.country} · {p.stage || "exploring"}</div>
+   689→                </div>
+   690→                <Button size="sm" variant="secondary" className="h-8" onClick={() => { addStudent(p.id, p.name); setAddOpen(false); }}>
+   691→                  <UserPlus size={13} /> Add
+   692→                </Button>
+   693→              </div>
+   694→            ))}
+   695→          </div>
+   696→        </DialogContent>
+   697→      </Dialog>
+   698→    </div>
+   699→  );
+   700→}
+   701→

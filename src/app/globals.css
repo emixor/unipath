@@ -275,6 +275,49 @@
   quotes: none;
 }
 
+/* Line-anchored margin notes — an exact passage of the shared draft carries
+   a teal highlight; resolved notes fade to an underline only. The superscript
+   number ties the passage to its note card below the draft. */
+.doc-note {
+  background: color-mix(in oklab, var(--primary) 13%, transparent);
+  border-bottom: 2px solid color-mix(in oklab, var(--primary) 45%, transparent);
+  border-radius: 2px;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background-color 150ms ease-out;
+}
+.doc-note:hover { background: color-mix(in oklab, var(--primary) 20%, transparent); }
+.doc-note-resolved {
+  background: transparent;
+  border-bottom-color: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+.doc-note-resolved:hover { background: color-mix(in oklab, var(--primary) 8%, transparent); }
+.doc-note-ref {
+  font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--primary);
+  margin-left: 2px;
+  user-select: none;
+}
+::selection {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+
+/* Writing comfort — the caret answers the theme, the way ink answers the pen.
+   Applies to the vault editor and every annotation composer. */
+textarea {
+  caret-color: var(--accent, var(--primary));
+}
+
+/* Margin notes read as a second voice in the margin: a quiet teal rail on the
+   left, like pencil rules in a printed letter. */
+.margin-rail {
+  border-left: 3px solid color-mix(in oklab, var(--primary) 55%, transparent);
+  padding-left: 10px;
+}
+
 /* Offer-letter import — the paste area reads as paper, not a form field */
 textarea.font-serif::placeholder {
   font-style: italic;

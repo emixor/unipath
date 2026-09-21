@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtDate } from "@/lib/api";
 import { PageBanner, EmptyState, HueAvatar, SkeletonList, Stat, DeadlineChip } from "@/components/ui-extra";
@@ -16,7 +16,7 @@ import type { RosterData, RosterStudent } from "@/lib/types";
 import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
-  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass,
+  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw,
 } from "lucide-react";
 
 /**
@@ -70,6 +70,36 @@ function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
 }
 
 export type ReviewRound = NonNullable<RosterStudent["reviews"]>[number];
+type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
+
+/** Split the draft into plain/highlighted segments so every margin note pins
+ *  to its exact passage. Whitespace-collapsed matching mirrors the server. */
+function annotatedSegments(text: string, annotations: Annotation[]) {
+  const normMap: number[] = [];
+  let normStr = "";
+  let lastSpace = true; // leading whitespace collapses away, like .trim()
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      if (!lastSpace) { normStr += " "; normMap.push(i); lastSpace = true; }
+    } else { normStr += ch; normMap.push(i); lastSpace = false; }
+  }
+  const ranges: { start: number; end: number; ann: Annotation }[] = [];
+  for (const ann of annotations) {
+    const q = ann.quote.replace(/\s+/g, " ").trim();
+    if (!q) continue;
+    const idx = normStr.toLowerCase().indexOf(q.toLowerCase());
+    if (idx < 0) continue;
+    const start = normMap[idx];
+    const end = normMap[Math.min(idx + q.length - 1, normMap.length - 1)] + 1;
+    ranges.push({ start, end, ann });
+  }
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const accepted: typeof ranges = [];
+  let lastEnd = -1;
+  for (const r of ranges) { if (r.start >= lastEnd) { accepted.push(r); lastEnd = r.end; } }
+  return accepted;
+}
 
 function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, expanded, onToggle }: {
   s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
@@ -221,9 +251,16 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, exp
                         </Button>
                       </>
                     ) : (
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-primary shrink-0 inline-flex items-center gap-1">
-                        <CheckCircle2 size={11} /> reviewed
-                      </span>
+                      <>
+                        {r.openNotes ? (
+                          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold text-primary bg-primary/10 rounded-full px-2 py-0.5" title={`${r.openNotes} open margin note${r.openNotes === 1 ? "" : "s"} on this draft`}>
+                            <Quote size={10} /> {r.openNotes}
+                          </span>
+                        ) : null}
+                        <Button size="sm" variant="ghost" className="h-6.5 px-2.5 text-[11px] shrink-0" onClick={() => onReview(r)}>
+                          View
+                        </Button>
+                      </>
                     )}
                   </div>
                 ))}
@@ -307,6 +344,14 @@ export function RosterView() {
   const [revConsider, setRevConsider] = useState("");
   const [revVerdict, setRevVerdict] = useState("");
   const [savingReview, setSavingReview] = useState(false);
+
+  // margin notes — select a passage in the shared draft, pin a comment to it
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [selQuote, setSelQuote] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [savingAnn, setSavingAnn] = useState(false);
+  const draftRef = useRef<HTMLDivElement | null>(null);
 
   // add student dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -398,10 +443,64 @@ export function RosterView() {
   const openReview = (round: ReviewRound, student: RosterStudent) => {
     setReviewFor({ round, student });
     setReviewText(null); setRevStrengths(""); setRevConsider(""); setRevVerdict("");
+    setAnnotations([]); setSelQuote(""); setNoteDraft(""); setComposing(false);
     // Read-only text lives server-side; the roster link is the permission.
-    api<{ rounds: { id: string; content: string; docWords?: number }[] }>(`/api/doc-reviews?studentId=${student.student.id}`)
-      .then((r) => setReviewText(r.rounds.find((x) => x.id === round.id)?.content ?? ""))
-      .catch(() => setReviewText(""));
+    api<{ rounds: { id: string; content: string; docWords?: number; annotations?: Annotation[] }[] }>(`/api/doc-reviews?studentId=${student.student.id}`)
+      .then((r) => {
+        const found = r.rounds.find((x) => x.id === round.id);
+        setReviewText(found?.content ?? "");
+        setAnnotations(found?.annotations ?? []);
+      })
+      .catch(() => { setReviewText(""); setAnnotations([]); });
+  };
+
+  /* Selection → margin note. Mouseup inside the shared draft; a real selection
+     (3+ chars, ≤ 400) opens the composer pre-quoted. Clicks never clear a
+     half-written note. */
+  const onDraftMouseUp = () => {
+    const s = typeof window !== "undefined" ? window.getSelection() : null;
+    const text = s?.toString() ?? "";
+    if (!s || s.isCollapsed || !text.trim()) return;
+    if (draftRef.current && s.anchorNode && draftRef.current.contains(s.anchorNode)) {
+      const t = text.trim().slice(0, 400);
+      if (t.length >= 3) { setSelQuote(t); setNoteDraft(""); setComposing(true); }
+    }
+  };
+
+  const saveAnnotation = async () => {
+    if (!reviewFor || !selQuote) return;
+    setSavingAnn(true);
+    try {
+      const r = await api<{ annotation: Annotation }>("/api/doc-reviews", {
+        method: "PUT", body: { roundId: reviewFor.round.id, quote: selQuote, body: noteDraft },
+      });
+      setAnnotations((list) => [...list, r.annotation]);
+      setComposing(false); setNoteDraft(""); setSelQuote("");
+      toast({ title: "Margin note pinned", body: "It shows on the passage itself when the student opens this round.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not pin note", body: e.message, variant: "error" });
+    } finally { setSavingAnn(false); }
+  };
+
+  const toggleAnnotation = async (a: Annotation) => {
+    try {
+      await api("/api/doc-reviews", {
+        method: "PUT",
+        body: { action: a.resolved ? "reopen-annotation" : "resolve-annotation", annotationId: a.id },
+      });
+      setAnnotations((list) => list.map((x) => (x.id === a.id ? { ...x, resolved: !x.resolved } : x)));
+    } catch (e: any) {
+      toast({ title: "Could not update note", body: e.message, variant: "error" });
+    }
+  };
+
+  const removeAnnotation = async (a: Annotation) => {
+    try {
+      await api("/api/doc-reviews", { method: "DELETE", body: { annotationId: a.id } });
+      setAnnotations((list) => list.filter((x) => x.id !== a.id));
+    } catch (e: any) {
+      toast({ title: "Could not remove note", body: e.message, variant: "error" });
+    }
   };
 
   const submitReview = async () => {
@@ -621,7 +720,7 @@ export function RosterView() {
           <DialogHeader>
             <DialogTitle className="font-display">Review “{reviewFor?.round.docName}”</DialogTitle>
             <DialogDescription>
-              {reviewFor?.student.student.name} shared this draft read-only — you can read it, never edit their vault. Answer with what works, what to revise, and one honest sentence.
+              {reviewFor?.student.student.name} shared this draft read-only — you can read it, never edit their vault. Answer with what works, what to revise, one honest sentence — and select any passage to pin a margin note to it.
             </DialogDescription>
           </DialogHeader>
           {reviewFor?.round.requestNote && (
@@ -630,11 +729,73 @@ export function RosterView() {
               “{reviewFor.round.requestNote}”
             </div>
           )}
-          <div className="rounded-lg border hairline bg-secondary/25 max-h-52 overflow-y-auto grabbing-scroll p-3.5">
-            {reviewText === null ? (
-              <div className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-3.5 rounded bg-secondary/70 animate-pulse" style={{ width: `${94 - i * 11}%` }} />)}</div>
-            ) : (
-              <p className="font-serif text-[13px] leading-[1.8] whitespace-pre-wrap">{reviewText || "The draft is empty."}</p>
+          <div className="space-y-2">
+            <div className="rounded-lg border hairline bg-secondary/25 max-h-52 overflow-y-auto grabbing-scroll p-3.5">
+              {reviewText === null ? (
+                <div className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-3.5 rounded bg-secondary/70 animate-pulse" style={{ width: `${94 - i * 11}%` }} />)}</div>
+              ) : (
+                <div ref={draftRef} onMouseUp={onDraftMouseUp} aria-label="Shared draft — select a passage to annotate" className="font-serif text-[13px] leading-[1.8] whitespace-pre-wrap">
+                  {(() => {
+                    const marks = annotatedSegments(reviewText, annotations);
+                    if (marks.length === 0) return reviewText || "The draft is empty.";
+                    const out: ReactNode[] = [];
+                    let cur = 0;
+                    marks.forEach((m, i) => {
+                      if (m.start > cur) out.push(<span key={`t${i}`}>{reviewText.slice(cur, m.start)}</span>);
+                      out.push(
+                        <mark key={`a${i}`} className={m.ann.resolved ? "doc-note doc-note-resolved" : "doc-note"} title={m.ann.body}>
+                          {reviewText.slice(m.start, m.end)}
+                          <sup className="doc-note-ref">{i + 1}</sup>
+                        </mark>,
+                      );
+                      cur = m.end;
+                    });
+                    if (cur < reviewText.length) out.push(<span key="tail">{reviewText.slice(cur)}</span>);
+                    return out;
+                  })()}
+                </div>
+              )}
+            </div>
+            {composing && selQuote && (
+              <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 animate-rise" aria-label="New margin note">
+                <div className="flex items-center gap-1.5 mb-1.5">
+                  <Quote size={12} className="text-primary" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">New margin note</span>
+                </div>
+                <p className="text-[12px] font-serif italic text-muted-foreground border-l-2 border-primary/40 pl-2.5 mb-2 line-clamp-2">“{selQuote}”</p>
+                <Textarea value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} rows={2} autoFocus
+                  placeholder="What should they hear about this exact passage? Point, don't rewrite." aria-label="Margin note body" />
+                <div className="flex justify-end gap-2 mt-2">
+                  <Button variant="ghost" size="sm" onClick={() => { setComposing(false); setSelQuote(""); }}>Cancel</Button>
+                  <Button size="sm" onClick={saveAnnotation} disabled={!noteDraft.trim() || savingAnn}>{savingAnn ? "Pinning…" : "Pin note"}</Button>
+                </div>
+              </div>
+            )}
+            {annotations.length > 0 && (
+              <div className="margin-rail space-y-1.5" aria-label="Margin notes">
+                {annotations.map((a, i) => (
+                  <div key={a.id} className={cn("rounded-lg border px-3 py-2.5 text-[12.5px]", a.resolved ? "hairline opacity-70" : "border-primary/35 bg-card")}>
+                    <div className="flex items-start gap-2 mb-1">
+                      <span className="shrink-0 w-4.5 h-4.5 grid place-items-center rounded-full bg-primary/10 text-primary text-[9.5px] font-bold mt-0.5">{i + 1}</span>
+                      <p className="font-serif italic text-muted-foreground leading-snug line-clamp-2 flex-1">“{a.quote}”</p>
+                    </div>
+                    <p className="leading-relaxed mb-1.5">{a.body}</p>
+                    <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground">
+                      <button onClick={() => toggleAnnotation(a)} className="inline-flex items-center gap-1 hover:text-primary transition-colors" title={a.resolved ? "Reopen — it still needs work" : "Mark addressed — the passage now works"}>
+                        <CheckCircle2 size={11} className={a.resolved ? "text-primary" : ""} />
+                        {a.resolved ? "resolved" : "mark addressed"}
+                      </button>
+                      <span>·</span>
+                      <button onClick={() => removeAnnotation(a)} className="inline-flex items-center gap-1 hover:text-destructive transition-colors" title="Remove this note">
+                        <XIcon size={11} /> remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {reviewText !== null && annotations.length === 0 && !composing && (
+              <p className="text-[11px] text-muted-foreground">Tip: select any passage above to pin a margin note to those exact words.</p>
             )}
           </div>
           <div className="space-y-3">
@@ -660,7 +821,7 @@ export function RosterView() {
           <DialogFooter>
             <Button variant="ghost" onClick={() => setReviewFor(null)}>Cancel</Button>
             <Button onClick={submitReview} disabled={savingReview || (!revStrengths.trim() && !revConsider.trim() && !revVerdict.trim())}>
-              {savingReview ? "Sending…" : "Send review"}
+              {savingReview ? "Sending…" : reviewFor?.round.status === "reviewed" ? "Update review" : "Send review"}
             </Button>
           </DialogFooter>
         </DialogContent>

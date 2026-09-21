@@ -55,7 +55,7 @@ export function DashboardView() {
   const isCounselor = user.role === "counselor" || user.role === "admin";
   const stageLine = isCounselor
     ? "Your caseload is live below — deadlines, flags and everything in between."
-    : { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage] ?? "Let's move your journey forward.";
+    : { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage ?? ""] ?? "Let's move your journey forward.";
 
   return (
     <div className="py-8 space-y-10 animate-fadein">

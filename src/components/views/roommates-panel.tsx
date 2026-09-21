@@ -298,7 +298,7 @@ export function RoommatesPanel() {
 
       {myCampusMates.length > 0 && (
         <div>
-          <h2 className="font-display text-lg font-semibold mb-1">Heading to {data.mine.university?.name.split(",")[0]} too</h2>
+          <h2 className="font-display text-lg font-semibold mb-1">Heading to {data.mine?.university?.name.split(",")[0] ?? "your campus"} too</h2>
           <p className="text-[12.5px] text-muted-foreground mb-4">Same campus, same intake window — sorted by how many preferences align with yours.</p>
           <div className="grid md:grid-cols-2 gap-4">
             {myCampusMates.map((p) => <MatchCard key={p.id} p={p} onMessage={() => go("messages", { with: p.user.id, draft: roommateIntro(p, data.mine!.budget) })} />)}

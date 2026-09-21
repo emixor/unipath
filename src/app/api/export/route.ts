@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { parse } from "@/lib/server-utils";
+import { parse, serializeUser } from "@/lib/server-utils";
 
 export const runtime = "nodejs";
 
