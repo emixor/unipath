@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify } from "@/lib/server-utils";
-import { planTemplate, templateQuarterKeys } from "@/lib/plan-templates";
+import { planTemplate, nextQuarterKeys } from "@/lib/plan-templates";
 
 export const runtime = "nodejs";
 
@@ -14,6 +14,31 @@ export const runtime = "nodejs";
  * same ownership rule as task handoff (counselors author, students run).
  */
 const isCounselor = (role: string) => role === "counselor" || role === "admin";
+
+// Tags the roadmap UI knows how to tint — anything else falls back to "prep".
+const PLAN_TAGS = ["tests", "list", "essays", "apps", "money", "recs", "docs", "decisions", "visa", "move", "prep"];
+
+/** Validate a counselor-customized plan payload (title + quarters). Returns
+ *  null when the shape is unusable — customization can bend a template, never
+ *  break it. */
+function sanitizePayload(raw: any): { label: string; items: { label: string; tag: string }[] }[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 6) return null;
+  let total = 0;
+  const out: { label: string; items: { label: string; tag: string }[] }[] = [];
+  for (const q of raw) {
+    if (!q || typeof q.label !== "string" || !q.label.trim() || !Array.isArray(q.items)) return null;
+    const items: { label: string; tag: string }[] = [];
+    for (const it of q.items) {
+      if (!it || typeof it.label !== "string" || !it.label.trim()) return null;
+      items.push({ label: it.label.trim().slice(0, 200), tag: PLAN_TAGS.includes(it.tag) ? it.tag : "prep" });
+    }
+    if (items.length === 0 || items.length > 30) return null;
+    total += items.length;
+    out.push({ label: q.label.trim().slice(0, 80), items });
+  }
+  if (total === 0 || total > 120) return null;
+  return out;
+}
 
 const serialize = (p: any) => ({
   id: p.id,
@@ -87,11 +112,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const payload = tpl.quarters.map((q) => ({ q: q.q, label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) }));
+  // Customized plans travel with the proposal: a counselor may edit the title
+  // and any step before sharing. Whatever arrives validated is what the
+  // student sees — the catalog is a starting point, not a cage.
+  const customPayload = sanitizePayload(b.payload);
+  const customTitle = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 120) : "";
+  const payload = customPayload ?? tpl.quarters.map((q) => ({ q: q.q, label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) }));
+  const title = customTitle || tpl.name;
   const proposal = await db.roadmapProposal.create({
     data: {
       counselorId: user.id, studentId: b.studentId,
-      templateId: tpl.id, title: tpl.name,
+      templateId: tpl.id, title,
       message: typeof b.message === "string" ? b.message.trim().slice(0, 500) : "",
       payload: JSON.stringify(payload),
     },
@@ -99,7 +130,7 @@ export async function POST(req: NextRequest) {
   });
   await notify(
     b.studentId, "plan",
-    `${user.name} shared a plan: ${tpl.name}`,
+    `${user.name} shared a plan: ${title}`,
     "It's waiting on your Roadmap — read the steps, then add it to your road or pass. Your roadmap only changes if you accept.",
     "roadmap",
   );
@@ -127,11 +158,13 @@ export async function PATCH(req: NextRequest) {
     return Response.json({ plan: serialize(updated) });
   }
 
-  // ACCEPT — merge into the student's roadmap as fresh open items.
-  const tpl = planTemplate(proposal.templateId);
-  if (!tpl) return Response.json({ error: "This template no longer exists" }, { status: 410 });
-  const keys = templateQuarterKeys(tpl);
+  // ACCEPT — merge into the student's roadmap as fresh open items. The stored
+  // payload is self-contained (counselor may have customized it), so quarter
+  // keys come from ITS length, not the catalog template. templateId is
+  // provenance only.
   const incoming = parse<{ q: string; label: string; items: { label: string; tag: string }[] }[]>(proposal.payload, []);
+  if (incoming.length === 0) return Response.json({ error: "This plan has no steps left in it" }, { status: 410 });
+  const keys = nextQuarterKeys(Math.max(1, incoming.length));
 
   const existing = await db.roadmap.findFirst({ where: { userId: user.id }, orderBy: { updatedAt: "desc" } });
   const quarters = existing ? parse<any[]>(existing.quarters, []) : [];

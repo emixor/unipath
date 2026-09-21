@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart, Handshake, BellRing, X, CircleDashed, BedDouble } from "lucide-react";
+import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart, Handshake, BellRing, X, CircleDashed, BedDouble, Coffee } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { RoommatesPanel } from "@/components/views/roommates-panel";
 
 type Person = {
@@ -23,27 +24,32 @@ type Pact = {
   other: { id: string; name: string; avatarHue: number; verified: string; country: string };
   role: "initiator" | "partner";
   myCheckIns: string[]; theirCheckIns: string[];
+  myRestDays?: string[]; theirRestDays?: string[];
   checkedInToday: boolean;
+  restingToday?: boolean;
 };
 
 const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
 
-function WeekDots({ days, filled, label, hue }: { days: string[]; filled: string[]; label: string; hue?: number }) {
+function WeekDots({ days, filled, rest, label, hue }: { days: string[]; filled: string[]; rest?: string[]; label: string; hue?: number }) {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <div className="flex items-center gap-2">
       <span className="text-[10.5px] text-muted-foreground w-12 shrink-0 truncate">{label}</span>
-      <div className="flex gap-1.5" aria-label={`${label}: ${filled.length} of 7 days`}>
+      <div className="flex gap-1.5" aria-label={`${label}: ${filled.length} of 7 days${rest?.length ? `, ${rest.length} rest day${rest.length === 1 ? "" : "s"}` : ""}`}>
         {days.map((d, i) => {
           const on = filled.includes(d);
+          const isRest = !on && !!rest?.includes(d);
           const isToday = d === today;
           return (
             <span key={d} aria-hidden="true"
-              title={`${DAY_LETTERS[i]} · ${d}`}
-              className={`w-4 h-4 rounded-full border inline-flex items-center justify-center text-[8px] font-semibold transition-colors
-                ${on ? "bg-primary border-primary text-primary-foreground" : "hairline bg-secondary/40 text-muted-foreground/50"}
-                ${isToday && !on ? "ring-2 ring-accent/50 border-accent/60" : ""}`}>
-              {on ? "✓" : DAY_LETTERS[i]}
+              title={`${DAY_LETTERS[i]} · ${d}${isRest ? " · rest day — chosen, not missed" : ""}`}
+              className={cn(
+                "w-4 h-4 rounded-full border inline-flex items-center justify-center text-[8px] font-semibold transition-colors",
+                on ? "bg-primary border-primary text-primary-foreground" : "hairline bg-secondary/40 text-muted-foreground/50",
+                isRest && "dot-rest bg-transparent border-dashed text-accent",
+                isToday && !on && !isRest && "ring-2 ring-accent/50 border-accent/60")}>
+              {on ? "✓" : isRest ? "☕" : DAY_LETTERS[i]}
             </span>
           );
         })}
@@ -104,14 +110,15 @@ export function PeopleView() {
     } finally { setPactSaving(false); }
   };
 
-  const pactAction = async (p: Pact, action: "checkin" | "nudge" | "close") => {
+  const pactAction = async (p: Pact, action: "checkin" | "nudge" | "close" | "rest") => {
     setBusyPact(p.id + action);
     try {
-      const r = await api<{ pact?: Pact }>("/api/pacts", { method: "PATCH", body: { id: p.id, action } });
+      const r = await api<{ pact?: Pact }>('/api/pacts', { method: "PATCH", body: { id: p.id, action } });
       if (r.pact) setPacts((ps) => ps?.map((x) => (x.id === p.id ? r.pact! : x)) ?? null);
       if (action === "checkin") toast({ title: "Checked in", body: "Your partner can see today's dot.", variant: "success" });
       if (action === "nudge") toast({ title: `Nudged ${p.other.name}`, body: "One per day — the gentle rule.", variant: "success" });
       if (action === "close") toast({ title: "Pact closed", body: "You can start a new one anytime." });
+      if (action === "rest") toast({ title: r.pact?.restingToday ? "Rest day marked" : "Rest day cleared", body: r.pact?.restingToday ? `${p.other.name} will see a rest marker — chosen, not missed. The pact keeps running.` : "Welcome back — today's dot is yours if you want it." });
     } catch (e: any) {
       toast({ title: action === "checkin" ? "Already checked in" : "Hmm", body: e.message, variant: "default" });
       if (action === "checkin") loadPacts();
@@ -167,15 +174,33 @@ export function PeopleView() {
                   </span>
                 </div>
                 <div className="space-y-1.5 rounded-lg border hairline bg-secondary/25 p-3">
-                  <WeekDots days={p.days} filled={p.myCheckIns} label="You" />
-                  <WeekDots days={p.days} filled={p.theirCheckIns} label={p.other.name.split(" ")[0]} />
+                  <WeekDots days={p.days} filled={p.myCheckIns} rest={p.myRestDays} label="You" />
+                  <WeekDots days={p.days} filled={p.theirCheckIns} rest={p.theirRestDays} label={p.other.name.split(" ")[0]} />
                 </div>
                 {p.active && (
                   <div className="flex items-center gap-2 mt-4">
-                    <Button size="sm" className="flex-1" disabled={p.checkedInToday || busyPact === p.id + "checkin"}
-                      onClick={() => pactAction(p, "checkin")}>
-                      {p.checkedInToday ? <><Check size={13} className="mr-1" /> Checked in today</> : <><CircleDashed size={13} className="mr-1" /> Check in today</>}
-                    </Button>
+                    {p.restingToday ? (
+                      <div className="flex-1 flex items-center gap-2">
+                        <span className="flex-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-accent bg-accent/8 border border-dashed border-accent/40 rounded-md px-2.5 py-1.5 rest-chip">
+                          <Coffee size={13} className="shrink-0" /> Resting today — the pact is fine
+                        </span>
+                        <Button size="sm" variant="ghost" disabled={busyPact === p.id + "rest"} onClick={() => pactAction(p, "rest")}>
+                          Undo rest
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <Button size="sm" className="flex-1" disabled={p.checkedInToday || busyPact === p.id + "checkin"}
+                          onClick={() => pactAction(p, "checkin")}>
+                          {p.checkedInToday ? <><Check size={13} className="mr-1" /> Checked in today</> : <><CircleDashed size={13} className="mr-1" /> Check in today</>}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busyPact !== null || p.checkedInToday}
+                          onClick={() => pactAction(p, "rest")} title="Sitting today out — tells your partner honestly, no dot owed"
+                          aria-label={`Take a rest day on the pact with ${p.other.name}`}>
+                          <Coffee size={13} />
+                        </Button>
+                      </>
+                    )}
                     <Button size="sm" variant="outline" disabled={busyPact !== null} onClick={() => pactAction(p, "nudge")} aria-label={`Gently nudge ${p.other.name}`}>
                       <BellRing size={13} className="mr-1" /> Nudge
                     </Button>

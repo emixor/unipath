@@ -29,6 +29,11 @@ export type RosterStudent = {
 export type RosterData = {
   students: RosterStudent[];
   suggestable: { id: string; name: string; avatarHue: number; country: string; field: string; stage: string }[];
+  insights: {
+    notes: { total: number; open: number };
+    docs: { doc: string; student: string; count: number }[];
+    passages: { quote: string; count: number; students: string[] }[];
+  };
   summary: { students: number; appsInFlight: number; deadlinesSoon: number; flagged: number; totalOffers: number };
 };
 

@@ -266,6 +266,8 @@ model StudyPact {
   weekStart         DateTime @default(now()) // Monday of the current pact week
   checkInsInitiator String   @default("[]") // JSON ["2026-09-22", …]
   checkInsPartner   String   @default("[]")
+  restDaysInitiator String   @default("[]") // JSON ["2026-09-22", …] — rest-first: skip without guilt
+  restDaysPartner   String   @default("[]")
   active            Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt

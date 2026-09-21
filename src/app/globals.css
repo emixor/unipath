@@ -412,3 +412,64 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
   background: color-mix(in oklab, var(--primary) 75%, transparent);
   transition: width 250ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* Plan customization editor — the desk-side draft a counselor bends before
+   sharing. Steps read like a numbered worksheet: tiny ink numerals on a soft
+   rail, rows that lift on hover so reordering feels physical. */
+.plan-editor-wrap {
+  border-top: 1px dashed color-mix(in oklab, var(--border) 90%, transparent);
+  padding-top: 10px;
+}
+.plan-step-row {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 6px;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.plan-step-row:hover { border-color: color-mix(in oklab, var(--primary) 35%, var(--border)); }
+.plan-step-row:has(input:focus) {
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--border));
+  background: color-mix(in oklab, var(--primary) 3%, var(--card));
+}
+.plan-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+  color: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Desk insights — quiet reflection, not a dashboard: an accent-corner wash in
+   the care language (terracotta light) plus a serif italic for quoted
+   passages, so patterns read like marginalia rather than metrics. */
+.desk-insights { position: relative; overflow: hidden; }
+.desk-insights::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(120% 90% at 100% 0%, color-mix(in oklab, var(--accent) 5%, transparent), transparent 55%);
+}
+.desk-insights ul li { transition: background-color 150ms ease-out; border-radius: 6px; }
+.desk-insights ul li:hover { background: color-mix(in oklab, var(--foreground) 3%, transparent); }
+
+/* Pact rest-day dots — chosen rest, not a missed day: dashed terracotta ring,
+   hollow on purpose. The ☕ glyph carries the meaning; the ring keeps it calm. */
+.dot-rest {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  color: color-mix(in oklab, var(--accent) 85%, var(--foreground));
+}
+.rest-chip {
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.rest-chip:hover { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+

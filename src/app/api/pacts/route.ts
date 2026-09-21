@@ -14,6 +14,9 @@ type CheckIns = string[]; // ["2026-09-22", …]
 const parseCheckIns = (raw: string | null | undefined): CheckIns => {
   try { const a = JSON.parse(raw || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
 };
+// Rest-first days: marked "I'm sitting this one out" — the pact keeps running,
+// the partner sees a rest marker instead of an empty dot. No streak guilt.
+const parseRestDays = parseCheckIns;
 const todayKey = () => new Date().toISOString().slice(0, 10);
 const mondayOf = (d = new Date()) => {
   const m = new Date(d); const day = (m.getDay() + 6) % 7; // 0 = Monday
@@ -37,13 +40,17 @@ const serialize = (p: any, myId: string) => {
   const other = iAmInitiator ? p.partner : p.initiator;
   const myCheckIns = parseCheckIns(iAmInitiator ? p.checkInsInitiator : p.checkInsPartner);
   const theirCheckIns = parseCheckIns(iAmInitiator ? p.checkInsPartner : p.checkInsInitiator);
+  const myRestDays = parseRestDays(iAmInitiator ? p.restDaysInitiator : p.restDaysPartner);
+  const theirRestDays = parseRestDays(iAmInitiator ? p.restDaysPartner : p.restDaysInitiator);
   return {
     id: p.id, goal: p.goal, active: p.active, weekStart: p.weekStart,
     days: weekDates(mondayOf(p.weekStart)),
     other: { id: other.id, name: other.name, avatarHue: other.avatarHue, verified: other.verified, country: other.country },
     role: iAmInitiator ? "initiator" : "partner",
     myCheckIns, theirCheckIns,
+    myRestDays, theirRestDays,
     checkedInToday: myCheckIns.includes(todayKey()),
+    restingToday: myRestDays.includes(todayKey()),
     createdAt: p.createdAt,
   };
 };
@@ -104,8 +111,11 @@ export async function PATCH(req: NextRequest) {
       return Response.json({ error: "Already checked in today — rest is productive too", pact: serialize(await fullPact(), user.id) }, { status: 409 });
     }
     mine.push(t);
-    // renew the week window if we drifted past it
-    const data: any = { [field]: JSON.stringify(mine) };
+    // renew the week window if we drifted past it. If today was marked as a
+    // rest day, showing up anyway clears the marker — you did the thing.
+    const restField = iAmInitiator ? "restDaysInitiator" : "restDaysPartner";
+    const rested = parseRestDays(iAmInitiator ? pact.restDaysInitiator : pact.restDaysPartner).filter((d) => d !== t);
+    const data: any = { [field]: JSON.stringify(mine), [restField]: JSON.stringify(rested) };
     if (mondayOf(pact.weekStart).getTime() !== mondayOf().getTime()) data.weekStart = mondayOf();
     const updated = await db.studyPact.update({ where: { id: pact.id }, data });
     await touchStreak(user);
@@ -113,6 +123,24 @@ export async function PATCH(req: NextRequest) {
     if (mineNew.length >= 7) await awardBadge(user.id, "pact-keeper");
     const otherId = iAmInitiator ? pact.partnerId : pact.initiatorId;
     await notify(otherId, "pact", `${user.name} checked in`, `Pact: "${pact.goal}" — ${mineNew.length} day${mineNew.length === 1 ? "" : "s"} this week.`, "/people");
+    return Response.json({ pact: serialize(await fullPact(), user.id) });
+  }
+
+  if (b.action === "rest") {
+    if (!pact.active) return Response.json({ error: "This pact is closed" }, { status: 400 });
+    const iAmInitiator = pact.initiatorId === user.id;
+    const field = iAmInitiator ? "restDaysInitiator" : "restDaysPartner";
+    const mine = parseRestDays(iAmInitiator ? pact.restDaysInitiator : pact.restDaysPartner);
+    const t = todayKey();
+    const resting = mine.includes(t);
+    const next = resting ? mine.filter((d) => d !== t) : [...mine, t];
+    const data: any = { [field]: JSON.stringify(next) };
+    if (mondayOf(pact.weekStart).getTime() !== mondayOf().getTime()) data.weekStart = mondayOf();
+    const updated = await db.studyPact.update({ where: { id: pact.id }, data });
+    if (!resting) {
+      const otherId = iAmInitiator ? pact.partnerId : pact.initiatorId;
+      await notify(otherId, "pact", `${user.name} is taking a rest day`, `Pact: "${pact.goal}" — no dot owed today. The pact keeps running; they'll be back.`, `pact-rest:${pact.id}:${t}`);
+    }
     return Response.json({ pact: serialize(await fullPact(), user.id) });
   }
 

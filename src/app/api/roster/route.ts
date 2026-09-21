@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
   });
 
   const studentIds = links.map((l) => l.studentId);
-  const [apps, tasks, docs, checkIns, reviews, plans] = await Promise.all([
+  const [apps, tasks, docs, checkIns, reviews, plans, annotations] = await Promise.all([
     db.application.findMany({
       where: { userId: { in: studentIds } },
       include: { university: { select: { id: true, name: true, country: true, slug: true } } },
@@ -64,6 +64,16 @@ export async function GET(req: NextRequest) {
       where: { studentId: { in: studentIds } },
       orderBy: { createdAt: "desc" },
       take: 40,
+    }),
+    // Desk insights: the counselor's own margin notes across the caseload.
+    // Only they can author annotations on their rounds, so this is a mirror of
+    // their own marking history — nothing here exposes another counselor's
+    // material or document contents.
+    db.docAnnotation.findMany({
+      where: { round: { counselorId: user.id, studentId: { in: studentIds } } },
+      include: { round: { select: { id: true, doc: { select: { name: true } }, student: { select: { name: true } } } } },
+      orderBy: { createdAt: "desc" },
+      take: 300,
     }),
   ]);
 
@@ -175,9 +185,40 @@ export async function GET(req: NextRequest) {
 
   const deadlinesSoon = students.filter((s) => s.nextDeadline && s.nextDeadline.days >= 0 && s.nextDeadline.days <= 14).length;
   const flagged = students.filter((s) => s.flag === "watch" || s.flag === "risk").length;
+
+  // ——— Desk insights: honest reflection on YOUR OWN marking history ———
+  // Passages you pinned more than once (exact normalized quote), and the docs
+  // that collect the most notes. Pattern-spotting, not a score.
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const passageGroups = new Map<string, { quote: string; count: number; students: Set<string> }>();
+  const docGroups = new Map<string, { doc: string; student: string; count: number }>();
+  for (const a of annotations) {
+    const q = norm(a.quote).slice(0, 90);
+    if (q.length >= 12) {
+      const g = passageGroups.get(q) ?? { quote: a.quote.replace(/\s+/g, " ").trim().slice(0, 90), count: 0, students: new Set<string>() };
+      g.count += 1;
+      g.students.add(a.round.student.name);
+      passageGroups.set(q, g);
+    }
+    const key = a.round.id;
+    const d = docGroups.get(key) ?? { doc: a.round.doc.name, student: a.round.student.name, count: 0 };
+    d.count += 1;
+    docGroups.set(key, d);
+  }
+  const insights = {
+    notes: { total: annotations.length, open: annotations.filter((a) => !a.resolved).length },
+    docs: [...docGroups.values()].sort((x, y) => y.count - x.count).slice(0, 3),
+    passages: [...passageGroups.values()]
+      .filter((g) => g.count >= 2)
+      .sort((x, y) => y.count - x.count)
+      .slice(0, 3)
+      .map((g) => ({ quote: g.quote, count: g.count, students: [...g.students].slice(0, 3) })),
+  };
+
   return Response.json({
     students,
     suggestable,
+    insights,
     summary: {
       students: students.length,
       appsInFlight: students.reduce((n, s) => n + s.stats.apps - s.stats.submitted, 0),

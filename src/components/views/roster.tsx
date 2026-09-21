@@ -18,6 +18,7 @@ import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
   UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw, Route,
+  SlidersHorizontal, Plus, ArrowUp, ArrowDown, Lightbulb,
 } from "lucide-react";
 
 /**
@@ -101,6 +102,15 @@ function annotatedSegments(text: string, annotations: Annotation[]) {
   for (const r of ranges) { if (r.start >= lastEnd) { accepted.push(r); lastEnd = r.end; } }
   return accepted;
 }
+
+// Same tag vocabulary the roadmap tints — a customized plan must land looking native.
+const PLAN_TAGS = ["tests", "list", "essays", "apps", "money", "recs", "docs", "decisions", "visa", "move", "prep"];
+type PlanDraftQuarter = { label: string; items: { label: string; tag: string }[] };
+const draftFromTemplate = (id: string): { title: string; quarters: PlanDraftQuarter[] } | null => {
+  const t = PLAN_TEMPLATES.find((x) => x.id === id);
+  if (!t) return null;
+  return { title: t.name, quarters: t.quarters.map((q) => ({ label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) })) };
+};
 
 function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onReview, expanded, onToggle }: {
   s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
@@ -366,11 +376,13 @@ export function RosterView() {
   const [taskApp, setTaskApp] = useState("");
   const [savingTask, setSavingTask] = useState(false);
 
-  // share roadmap plan dialog — template catalog + optional note
+  // share roadmap plan dialog — template catalog + customization + optional note
   const [planFor, setPlanFor] = useState<RosterStudent | null>(null);
   const [planTpl, setPlanTpl] = useState("");
   const [planMsg, setPlanMsg] = useState("");
   const [savingPlan, setSavingPlan] = useState(false);
+  const [planCustom, setPlanCustom] = useState(false);
+  const [planDraft, setPlanDraft] = useState<{ title: string; quarters: PlanDraftQuarter[] } | null>(null);
 
   // review draft dialog — read the shared text, answer with a structured review
   const [reviewFor, setReviewFor] = useState<{ round: ReviewRound; student: RosterStudent } | null>(null);
@@ -476,18 +488,46 @@ export function RosterView() {
   };
 
   const sharePlan = async () => {
-    if (!planFor || !planTpl) return;
+    if (!planFor || !planTpl || !planDraft) return;
     setSavingPlan(true);
     try {
       const tpl = PLAN_TEMPLATES.find((t) => t.id === planTpl)!;
-      await api("/api/roadmap-proposals", { method: "POST", body: { studentId: planFor.student.id, templateId: planTpl, message: planMsg } });
-      setPlanFor(null); setPlanTpl(""); setPlanMsg("");
+      await api("/api/roadmap-proposals", {
+        method: "POST",
+        body: {
+          studentId: planFor.student.id, templateId: planTpl, message: planMsg,
+          title: planDraft.title.trim() || tpl.name,
+          payload: planDraft.quarters.map((q) => ({ label: q.label, items: q.items.map(({ label, tag }) => ({ label: label.trim(), tag })) })),
+        },
+      });
+      setPlanFor(null); setPlanTpl(""); setPlanMsg(""); setPlanCustom(false); setPlanDraft(null);
       await load();
-      toast({ title: "Plan shared", body: `${planFor.student.name} will find “${tpl.name}” on their Roadmap — their roadmap only changes if they accept it.`, variant: "success" });
+      toast({ title: "Plan shared", body: `${planFor.student.name} will find “${planDraft.title.trim() || tpl.name}” on their Roadmap — their roadmap only changes if they accept it.`, variant: "success" });
     } catch (e: any) {
       toast({ title: "Could not share plan", body: e.message, variant: "error" });
     } finally { setSavingPlan(false); }
   };
+
+  /* Plan-draft editing — bend the template, never break it. Empty steps are
+     blocked at send time (the Share button disables) so the student never
+     receives a hollow milestone. */
+  const editDraft = (qi: number, patch: Partial<PlanDraftQuarter>) =>
+    setPlanDraft((d) => (d ? { ...d, quarters: d.quarters.map((q, i) => (i === qi ? { ...q, ...patch } : q)) } : d));
+  const editDraftItem = (qi: number, ii: number, patch: Partial<{ label: string; tag: string }>) =>
+    editDraft(qi, { items: (planDraft?.quarters[qi].items ?? []).map((it, j) => (j === ii ? { ...it, ...patch } : it)) });
+  const moveDraftItem = (qi: number, ii: number, dir: -1 | 1) =>
+    editDraft(qi, { items: (() => {
+      const items = [...(planDraft?.quarters[qi].items ?? [])];
+      const to = ii + dir;
+      if (to < 0 || to >= items.length) return items;
+      [items[ii], items[to]] = [items[to], items[ii]];
+      return items;
+    })() });
+  const removeDraftItem = (qi: number, ii: number) =>
+    editDraft(qi, { items: (planDraft?.quarters[qi].items ?? []).filter((_, j) => j !== ii) });
+  const addDraftItem = (qi: number) =>
+    editDraft(qi, { items: [...(planDraft?.quarters[qi].items ?? []), { label: "", tag: "prep" }] });
+  const draftHasEmpty = !!planDraft && planDraft.quarters.some((q) => q.items.some((it) => !it.label.trim()));
 
   const openReview = (round: ReviewRound, student: RosterStudent) => {
     setReviewFor({ round, student });
@@ -631,13 +671,62 @@ export function RosterView() {
       ) : (
         <>
           {/* summary rail */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-x-8 gap-y-4 border hairline rounded-xl bg-card px-5 py-4 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-x-8 gap-y-4 border hairline rounded-xl bg-card px-5 py-4 mb-4">
             <Stat value={data.summary.students} label="students" />
             <Stat value={data.summary.appsInFlight} label="apps in flight" />
             <Stat value={data.summary.deadlinesSoon} label="deadlines ≤ 14 d" accent={data.summary.deadlinesSoon > 0} />
             <Stat value={data.summary.flagged} label="flagged" accent={data.summary.flagged > 0} />
             <Stat value={data.summary.totalOffers} label="offers on desks" />
           </div>
+
+          {/* desk insights — reflection on your own margin-note history */}
+          {(data.insights.notes.total > 0) && (
+            <div className="desk-insights border hairline rounded-xl bg-card px-5 py-4 mb-6">
+              <div className="flex items-center gap-2 mb-3">
+                <Lightbulb size={14} className="text-accent shrink-0" aria-hidden="true" />
+                <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Desk insights · your marking history</span>
+                <span className="ml-auto text-[10.5px] text-muted-foreground hidden md:inline">only you can see this — patterns, not scores</span>
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <div className="text-[11px] text-muted-foreground mb-1.5">
+                    <b className="text-foreground tabular-nums">{data.insights.notes.total}</b> margin note{data.insights.notes.total === 1 ? "" : "s"} pinned across your caseload
+                    {data.insights.notes.open > 0 && <> · <b className="text-primary tabular-nums">{data.insights.notes.open}</b> still open</>}
+                  </div>
+                  {data.insights.docs.length > 0 && (
+                    <ul className="space-y-1 mt-2">
+                      {data.insights.docs.map((d, i) => (
+                        <li key={i} className="flex items-baseline gap-2 text-[12px]">
+                          <span className="font-medium truncate">{d.doc}</span>
+                          <span className="text-muted-foreground truncate shrink-0">· {d.student}</span>
+                          <span className="ml-auto shrink-0 tabular-nums text-[11px] font-semibold text-foreground/80">{d.count} note{d.count === 1 ? "" : "s"}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  {data.insights.passages.length > 0 ? (
+                    <>
+                      <div className="text-[11px] text-muted-foreground mb-1.5">Passages you marked more than once — worth a conversation:</div>
+                      <ul className="space-y-1.5">
+                        {data.insights.passages.map((p, i) => (
+                          <li key={i} className="text-[12px] leading-relaxed">
+                            <span className="font-display italic text-foreground/90">“{p.quote}{p.quote.length >= 90 ? "…" : ""}”</span>
+                            <span className="ml-1.5 text-[10.5px] font-semibold text-accent whitespace-nowrap">×{p.count} · {p.students.join(", ")}{p.students.length < p.count ? "…" : ""}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <div className="text-[11.5px] text-muted-foreground leading-relaxed md:border-l hairline md:pl-4">
+                      No repeated passages yet. When the same kind of sentence keeps getting marked across students, it shows up here — a signal for what to teach, not just what to fix.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* filters */}
           <div className="flex flex-wrap items-center gap-3 mb-5">
@@ -672,7 +761,7 @@ export function RosterView() {
                   onFlag={(flag) => setFlag(s, flag)}
                   onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
                   onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
-                  onPlan={() => { setPlanFor(s); setPlanTpl(""); setPlanMsg(""); }}
+                  onPlan={() => { setPlanFor(s); setPlanTpl(""); setPlanMsg(""); setPlanCustom(false); setPlanDraft(null); }}
                   onRetract={retractTask}
                   onReview={(round) => openReview(round, s)}
                 />
@@ -764,13 +853,13 @@ export function RosterView() {
         </DialogContent>
       </Dialog>
 
-      {/* share plan dialog — pick a template, add a note, they decide */}
+      {/* share plan dialog — pick a template, bend it to fit, they decide */}
       <Dialog open={!!planFor} onOpenChange={(o) => !o && setPlanFor(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="font-display">Share a plan — {planFor?.student.name}</DialogTitle>
             <DialogDescription>
-              A structured quarter plan from the catalog. It lands on their Roadmap as a proposal — nothing touches their roadmap until they accept.
+              A structured quarter plan from the catalog — edit it to fit their road. It lands on their Roadmap as a proposal; nothing touches their roadmap until they accept.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2" role="radiogroup" aria-label="Plan templates">
@@ -778,7 +867,8 @@ export function RosterView() {
               const steps = t.quarters.reduce((n, q) => n + q.items.length, 0);
               const active = planTpl === t.id;
               return (
-                <button key={t.id} role="radio" aria-checked={active} onClick={() => setPlanTpl(t.id)}
+                <button key={t.id} role="radio" aria-checked={active}
+                  onClick={() => { setPlanTpl(t.id); setPlanDraft(draftFromTemplate(t.id)); setPlanCustom(false); }}
                   className={cn("w-full text-left rounded-lg border p-3 transition-colors",
                     active ? "border-primary/60 bg-primary/5" : "hairline hover:bg-secondary/40")}>
                   <div className="flex items-center gap-2 mb-0.5">
@@ -794,6 +884,70 @@ export function RosterView() {
               );
             })}
           </div>
+
+          {planTpl && planDraft && (
+            <div className="plan-editor-wrap">
+              <button onClick={() => setPlanCustom((v) => !v)} aria-expanded={planCustom}
+                className="w-full flex items-center gap-2 text-[12.5px] font-medium text-primary hover:text-primary/80 transition-colors">
+                <SlidersHorizontal size={13} /> {planCustom ? "Hide editor" : "Customize before sharing"}
+                <span className="ml-auto text-[10.5px] text-muted-foreground font-normal">
+                  {planDraft.quarters.reduce((n, q) => n + q.items.length, 0)} step{planDraft.quarters.reduce((n, q) => n + q.items.length, 0) === 1 ? "" : "s"} · your edits travel with the plan
+                </span>
+              </button>
+              {planCustom && (
+                <div className="mt-2.5 border hairline rounded-lg p-3 bg-secondary/25 space-y-3 max-h-[46vh] overflow-y-auto grabbing-scroll">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pl-title" className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Plan title</Label>
+                    <Input id="pl-title" value={planDraft.title} onChange={(e) => setPlanDraft({ ...planDraft, title: e.target.value })}
+                      maxLength={120} className="h-8 text-[13px] font-medium" />
+                  </div>
+                  {planDraft.quarters.map((q, qi) => (
+                    <div key={qi} className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Input value={q.label} onChange={(e) => editDraft(qi, { label: e.target.value })} maxLength={80}
+                          className="h-7 text-[11.5px] font-semibold uppercase tracking-wide border-transparent bg-transparent hover:border-border focus:border-border px-2"
+                          aria-label="Quarter label" />
+                      </div>
+                      <ol className="space-y-1.5">
+                        {q.items.map((it, ii) => (
+                          <li key={ii} className="plan-step-row flex items-center gap-1.5">
+                            <span className="plan-step-num" aria-hidden="true">{ii + 1}</span>
+                            <Input value={it.label} onChange={(e) => editDraftItem(qi, ii, { label: e.target.value })} maxLength={200}
+                              placeholder="What happens this step?" aria-label={`Step ${ii + 1}`}
+                              className={cn("h-8 text-[12.5px] flex-1", !it.label.trim() && "border-destructive/50")} />
+                            <Select value={it.tag} onValueChange={(v) => editDraftItem(qi, ii, { tag: v })}>
+                              <SelectTrigger className="h-8 w-[92px] text-[11px] shrink-0" aria-label={`Tag for step ${ii + 1}`}><SelectValue /></SelectTrigger>
+                              <SelectContent className="max-h-56">
+                                {PLAN_TAGS.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                            <div className="flex flex-col shrink-0">
+                              <button onClick={() => moveDraftItem(qi, ii, -1)} disabled={ii === 0}
+                                className="text-muted-foreground/50 hover:text-foreground disabled:opacity-25 transition-colors leading-none py-px" aria-label={`Move step ${ii + 1} up`}><ArrowUp size={12} /></button>
+                              <button onClick={() => moveDraftItem(qi, ii, 1)} disabled={ii === q.items.length - 1}
+                                className="text-muted-foreground/50 hover:text-foreground disabled:opacity-25 transition-colors leading-none py-px" aria-label={`Move step ${ii + 1} down`}><ArrowDown size={12} /></button>
+                            </div>
+                            <button onClick={() => removeDraftItem(qi, ii)}
+                              className="shrink-0 text-muted-foreground/50 hover:text-destructive transition-colors" aria-label={`Remove step ${ii + 1}`}>
+                              <XIcon size={13} />
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                      <button onClick={() => addDraftItem(qi)} disabled={q.items.length >= 30}
+                        className="text-[11.5px] text-primary/85 hover:text-primary inline-flex items-center gap-1 font-medium transition-colors">
+                        <Plus size={12} /> Add step
+                      </button>
+                    </div>
+                  ))}
+                  <p className="text-[10.5px] text-muted-foreground leading-relaxed border-t hairline pt-2">
+                    The student sees exactly these steps — numbered, tagged, in this order. Steps import as open work on their road; you can never pre-tick anything.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <Label htmlFor="pl-msg">Why this plan (optional)</Label>
             <Textarea id="pl-msg" value={planMsg} onChange={(e) => setPlanMsg(e.target.value)} rows={2}
@@ -801,8 +955,8 @@ export function RosterView() {
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setPlanFor(null)}>Cancel</Button>
-            <Button onClick={sharePlan} disabled={!planTpl || savingPlan}>
-              {savingPlan ? "Sharing…" : "Share plan"}
+            <Button onClick={sharePlan} disabled={!planTpl || !planDraft || draftHasEmpty || savingPlan}>
+              {savingPlan ? "Sharing…" : draftHasEmpty ? "Fill every step first" : "Share plan"}
             </Button>
           </DialogFooter>
         </DialogContent>

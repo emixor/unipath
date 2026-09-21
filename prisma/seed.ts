@@ -277,11 +277,19 @@ async function main() {
   // Study pacts — Amara & Olumide hold each other to 45 focused minutes a day
   const monday = (() => { const m = new Date(); const dow = (m.getDay() + 6) % 7; m.setDate(m.getDate() - dow); m.setHours(0, 0, 0, 0); return m; })();
   const dayKey = (offset: number) => { const d = new Date(monday); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10); };
+  const dow = (new Date().getDay() + 6) % 7; // 0 = Monday
+  // Olumide checked in every day so far (incl. today); Amara checked in on the
+  // days before yesterday and took YESTERDAY as a rest day — a dashed ☕ dot in
+  // both views. On Mondays (no past days) the rest day is today, which demos
+  // the "Resting today" state chip instead.
+  const restOffset = Math.max(0, dow - 1);
+  const amaraOffs = Array.from({ length: Math.max(0, dow - 1) }, (_, i) => i);
   await db.studyPact.create({ data: {
     goal: "45 focused minutes daily — essays & SAT math",
     initiatorId: olumide.id, partnerId: amara.id, weekStart: monday,
-    checkInsInitiator: JSON.stringify([dayKey(0), dayKey(1), dayKey(2)]),
-    checkInsPartner: JSON.stringify([dayKey(0), dayKey(2)]),
+    checkInsInitiator: JSON.stringify(Array.from({ length: dow + 1 }, (_, i) => dayKey(i))),
+    checkInsPartner: JSON.stringify(amaraOffs.map((i) => dayKey(i))),
+    restDaysPartner: JSON.stringify([dayKey(restOffset)]),
   }});
   // Consented rhythm sharing: both sides opted in, so each sees the other's
   // 7-day mood/energy/load strip in the wellbeing hub. Notes are never shared.
