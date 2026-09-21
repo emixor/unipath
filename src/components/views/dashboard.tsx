@@ -1,0 +1,225 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useApp } from "@/lib/store";
+import { api, fmtDate, timeAgo } from "@/lib/api";
+import { BadgeShelf } from "@/components/app-shell";
+import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
+import { Button } from "@/components/ui/button";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2 } from "lucide-react";
+
+type Dash = {
+  stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
+  urgent: { id: string; name: string; program: string; deadline: string; days: number }[];
+  deadlineAlert: { count: number; window: number; order: { name: string; deadline: string }[] } | null;
+  tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number }[]; overdue: number; today: number; totalOpen: number };
+  roadmap: { title: string; quarters: { q: string; label: string; items: { id: string; label: string; done: boolean; tag: string }[] }[]; targetDate: string; goal: string } | null;
+  events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
+  feed: { id: string; content: string; createdAt: string; isStory: boolean; likeCount: number; commentCount: number; author: { id: string; name: string; avatarHue: number; verified: string; role: string; country: string }; anonymous: boolean }[];
+  activity: { day: string; points: number }[];
+};
+
+export function DashboardView() {
+  const { user, go, toast } = useApp();
+  const [d, setD] = useState<Dash | null>(null);
+  const [tasks, setTasks] = useState<Dash["tasks"]["open"]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = () => api<Dash>("/api/dashboard").then((r) => { setD(r); setTasks(r.tasks.open); }).finally(() => setLoading(false));
+  useEffect(() => { load(); }, []);
+
+  const toggleTask = async (id: string, done: boolean) => {
+    setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, done } : t)));
+    try {
+      await api("/api/tasks", { method: "PATCH", body: { id, done } });
+      if (done) { toast({ title: "Task cleared", variant: "success" }); setTimeout(load, 400); }
+    } catch { setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, done: !done } : t))); }
+  };
+
+  if (loading || !d || !user) {
+    return (
+      <div className="py-8 space-y-6 animate-fadein">
+        <div className="h-24 rounded-xl bg-secondary/60 animate-pulse-soft" />
+        <SkeletonList rows={5} />
+      </div>
+    );
+  }
+
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const firstName = user.name.split(" ")[0];
+  const stageLine = { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage] ?? "Let's move your journey forward.";
+
+  return (
+    <div className="py-8 space-y-10 animate-fadein">
+      {/* ——— Editorial greeting ——— */}
+      <section className="relative border-b hairline pb-7">
+        <div className="absolute inset-0 texture-grid pointer-events-none" aria-hidden="true" />
+        <div className="relative">
+          <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-accent font-semibold mb-2.5">
+            <Flame size={12} /> {d.stats.streak > 0 ? `${d.stats.streak}-day streak` : "start your streak today"}
+          </div>
+          <h1 className="font-display text-3xl md:text-4xl font-semibold leading-[1.1] max-w-2xl">
+            {greeting}, {firstName}. <span className="text-muted-foreground/70 font-normal italic">{stageLine}</span>
+          </h1>
+          <div className="flex gap-8 md:gap-12 mt-6 flex-wrap">
+            <Stat value={d.stats.applications} label="Applications" />
+            <Stat value={d.stats.submitted} label="Submitted" />
+            <Stat value={d.stats.offers} label="Offers" accent={d.stats.offers > 0} />
+            <Stat value={d.stats.portfolioCount} label="Portfolio entries" />
+            <Stat value={d.stats.connections} label="Connections" />
+          </div>
+        </div>
+      </section>
+
+      {/* ——— Deadline intelligence ——— */}
+      {d.deadlineAlert && (
+        <section className="rounded-xl border border-accent/40 bg-accent/5 p-5 animate-rise">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={19} className="text-accent mt-0.5 shrink-0" />
+            <div>
+              <h2 className="font-display font-semibold text-lg">{d.deadlineAlert.count} deadlines in the next {d.deadlineAlert.window} days — here's the order that matters</h2>
+              <ol className="mt-2.5 space-y-1.5 text-sm">
+                {d.deadlineAlert.order.map((o, i) => (
+                  <li key={o.name} className="flex items-baseline gap-2.5">
+                    <span className="font-display font-semibold text-accent w-4">{i + 1}.</span>
+                    <span className="font-medium">{o.name}</span>
+                    <span className="text-muted-foreground text-xs">— {fmtDate(o.deadline)} · rank by reversibility, batch the essays</span>
+                  </li>
+                ))}
+              </ol>
+              <Button size="sm" variant="outline" className="mt-3.5" onClick={() => go("applications")}>Open Command Center <ArrowRight size={13} className="ml-1" /></Button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="grid lg:grid-cols-[1.5fr_1fr] gap-8">
+        <div className="space-y-10 min-w-0">
+          {/* ——— Deadlines ——— */}
+          <section>
+            <SectionHead kicker="Command Center" title="Next deadlines" action={<Button variant="ghost" size="sm" onClick={() => go("applications")}>All applications <ArrowRight size={13} /></Button>} />
+            {d.urgent.length === 0 ? (
+              <div className="rounded-xl border hairline border-dashed p-6 text-sm text-muted-foreground text-center">
+                No deadlines tracked yet. Shortlist a university in the <button onClick={() => go("atlas")} className="underline underline-offset-2 text-primary">Atlas</button> to begin.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {d.urgent.map((a) => (
+                  <div key={a.id} className="flex items-center gap-4 rounded-xl border hairline bg-card px-4 py-3.5 hover:bg-secondary/40 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-sm truncate">{a.name}</div>
+                      <div className="text-xs text-muted-foreground">{a.program} · {fmtDate(a.deadline)}</div>
+                    </div>
+                    <DeadlineChip days={a.days} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* ——— Tasks ——— */}
+          <section>
+            <SectionHead kicker="Today" title={d.tasks.overdue > 0 ? `Tasks — ${d.tasks.overdue} overdue` : "Tasks"} action={<Button variant="ghost" size="sm" onClick={() => go("applications")}>All tasks <ArrowRight size={13} /></Button>} />
+            <div className="rounded-xl border hairline bg-card divide-y hairline">
+              {tasks.length === 0 ? (
+                <div className="px-5 py-8 text-sm text-muted-foreground text-center">Nothing open. Small wins: add one task you're avoiding.</div>
+              ) : tasks.map((t) => (
+                <div key={t.id} className="flex items-center gap-3 px-4 py-3">
+                  <button onClick={() => toggleTask(t.id, !t.done)} aria-label={t.done ? "Mark undone" : "Mark done"} className="shrink-0">
+                    {t.done ? <CheckCircle2 size={17} className="text-primary" /> : <Circle size={17} className="text-muted-foreground hover:text-primary transition-colors" />}
+                  </button>
+                  <span className={`text-sm flex-1 ${t.done ? "line-through text-muted-foreground" : ""}`}>{t.title}</span>
+                  {t.due && <DeadlineChip days={Math.ceil((new Date(t.due).getTime() - Date.now()) / 86400000)} />}
+                  {t.estimateMins > 0 && <span className="text-[11px] text-muted-foreground hidden sm:inline">{t.estimateMins}m</span>}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* ——— Roadmap preview ——— */}
+          <section>
+            <SectionHead kicker="Roadmap" title={d.roadmap?.title ?? "Your quarterly road"} action={<Button variant="ghost" size="sm" onClick={() => go("roadmap")}>Open <ArrowRight size={13} /></Button>} />
+            {d.roadmap ? (
+              <div className="grid sm:grid-cols-2 gap-3">
+                {d.roadmap.quarters.slice(0, 4).map((q) => {
+                  const done = q.items.filter((i) => i.done).length;
+                  return (
+                    <div key={q.q} className="rounded-xl border hairline bg-card p-4">
+                      <div className="flex items-baseline justify-between mb-2.5">
+                        <div>
+                          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">{q.q}</span>
+                          <div className="font-display font-semibold text-[15px]">{q.label}</div>
+                        </div>
+                        <span className={`text-xs font-medium ${done === q.items.length ? "text-primary" : "text-muted-foreground"}`}>{done}/{q.items.length}</span>
+                      </div>
+                      <ul className="space-y-1 text-xs">
+                        {q.items.slice(0, 3).map((i) => (
+                          <li key={i.id} className={`flex items-center gap-1.5 ${i.done ? "text-muted-foreground line-through" : ""}`}>
+                            <span className={`w-1 h-1 rounded-full ${i.done ? "bg-primary" : "bg-accent"}`} /> {i.label}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border hairline border-dashed p-6 text-center">
+                <Route size={20} className="mx-auto mb-2 text-muted-foreground" />
+                <p className="text-sm text-muted-foreground mb-3">No roadmap yet — generate one from your goals in seconds.</p>
+                <Button size="sm" variant="outline" onClick={() => go("roadmap")}>Generate my roadmap</Button>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* ——— Right rail ——— */}
+        <div className="space-y-10 min-w-0">
+          <section>
+            <SectionHead kicker="Community" title="From the feed" action={<Button variant="ghost" size="sm" onClick={() => go("community")}>Open <ArrowRight size={13} /></Button>} />
+            <div className="space-y-3">
+              {d.feed.slice(0, 4).map((p) => (
+                <div key={p.id} className="rounded-xl border hairline bg-card p-4 hover:bg-secondary/30 transition-colors cursor-pointer" onClick={() => go("community")}>
+                  <div className="flex items-center gap-2.5 mb-2">
+                    <HueAvatar name={p.author.name} hue={p.author.avatarHue} size={26} verified={p.author.verified} />
+                    <span className="text-xs font-medium">{p.author.name}</span>
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{p.author.role}</span>
+                    {p.isStory && <span className="text-[10px] bg-accent/10 text-accent px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wide">Story</span>}
+                  </div>
+                  <p className="text-[13px] leading-relaxed line-clamp-3">{p.content}</p>
+                  <div className="text-[11px] text-muted-foreground mt-2">{p.likeCount} likes · {p.commentCount} comments · {timeAgo(p.createdAt)}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <SectionHead kicker="People" title="Upcoming events" action={<Button variant="ghost" size="sm" onClick={() => go("events")}>All <ArrowRight size={13} /></Button>} />
+            <div className="space-y-2.5">
+              {d.events.map((e) => (
+                <div key={e.id} className="rounded-xl border hairline bg-card px-4 py-3 hover:bg-secondary/30 transition-colors cursor-pointer" onClick={() => go("events")}>
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground uppercase tracking-wider">
+                    <CalendarDays size={11} /> {fmtDate(e.startAt, true)} {e.mode === "online" ? "· online" : ""}
+                  </div>
+                  <div className="text-sm font-medium mt-1 leading-snug">{e.title}</div>
+                  <div className="text-[11px] text-muted-foreground mt-1">hosted by {e.host.name}{e.joined ? " · you're going" : ""}</div>
+                </div>
+              ))}
+              {d.events.length === 0 && <div className="text-sm text-muted-foreground text-center py-6">No upcoming events. Host one!</div>}
+            </div>
+          </section>
+
+          <section>
+            <SectionHead kicker="Gamification" title="Badge shelf" />
+            <BadgeShelf earned={d.stats.badges} />
+            <div className="mt-4 flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => go("atlas")}><Globe2 size={13} className="mr-1.5" /> Explore Atlas</Button>
+              <Button size="sm" variant="outline" onClick={() => go("counselor")}><Sparkles size={13} className="mr-1.5" /> Run audit</Button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

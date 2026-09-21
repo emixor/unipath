@@ -1,0 +1,65 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { currentUserFromRequest } from "@/lib/session";
+import { parse, serializeUser } from "@/lib/server-utils";
+
+export const runtime = "nodejs";
+
+export async function GET(req: NextRequest) {
+  const me = await currentUserFromRequest(req);
+  if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
+
+  const [applications, tasks, badges, roadmap, portfolioCount, docsCount, events, storiesCount, connections] = await Promise.all([
+    db.application.findMany({ where: { userId: me.id }, include: { university: { select: { name: true, country: true, city: true, slug: true } } }, orderBy: { deadline: "asc" } }),
+    db.task.findMany({ where: { userId: me.id }, orderBy: [{ done: "asc" }, { due: "asc" }] }),
+    db.badge.findMany({ where: { userId: me.id }, orderBy: { earnedAt: "desc" } }),
+    db.roadmap.findFirst({ where: { userId: me.id }, orderBy: { updatedAt: "desc" } }),
+    db.portfolioEntry.count({ where: { userId: me.id } }),
+    db.vaultDoc.count({ where: { userId: me.id } }),
+    db.event.findMany({ where: { startAt: { gte: new Date() } }, include: { host: { select: { id: true, name: true, avatarHue: true } }, rsvps: { where: { userId: me.id } } }, orderBy: { startAt: "asc" }, take: 4 }),
+    db.post.count({ where: { isStory: true } }),
+    db.follow.count({ where: { followerId: me.id } }),
+  ]);
+
+  const withDeadlines = applications.filter((a) => a.deadline);
+  const next14 = withDeadlines.filter((a) => {
+    const d = Math.ceil((a.deadline!.getTime() - Date.now()) / 86400000);
+    return d >= 0 && d <= 14;
+  });
+  const urgent = withDeadlines
+    .filter((a) => a.deadline!.getTime() > Date.now())
+    .slice(0, 4)
+    .map((a) => ({ id: a.id, name: a.university.name, program: a.program, deadline: a.deadline!.toISOString(), days: Math.ceil((a.deadline!.getTime() - Date.now()) / 86400000) }));
+
+  const openTasks = tasks.filter((t) => !t.done);
+  const overdue = openTasks.filter((t) => t.due && t.due.getTime() < Date.now());
+  const todayTasks = openTasks.filter((t) => t.due && t.due.toDateString() === new Date().toDateString());
+
+  const feed = await db.post.findMany({
+    include: { author: { select: { id: true, name: true, avatarHue: true, verified: true, role: true, country: true } }, _count: { select: { comments: true } } },
+    orderBy: { createdAt: "desc" }, take: 5,
+  });
+
+  return Response.json({
+    user: serializeUser(me, true),
+    stats: {
+      applications: applications.length,
+      submitted: applications.filter((a) => ["submitted", "decision"].includes(a.status)).length,
+      offers: applications.filter((a) => a.decision === "offer").length,
+      portfolioCount, docsCount, storiesCount, connections,
+      streak: me.streakCount,
+      badges: badges.map((b) => ({ code: b.code, earnedAt: b.earnedAt })),
+    },
+    urgent,
+    deadlineAlert: next14.length >= 3 ? { count: next14.length, window: 14, order: next14.map((a) => ({ name: a.university.name, deadline: a.deadline!.toISOString() })) } : null,
+    tasks: { open: openTasks.slice(0, 6).map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString() ?? null, done: t.done, estimateMins: t.estimateMins })), overdue: overdue.length, today: todayTasks.length, totalOpen: openTasks.length },
+    roadmap: roadmap ? { title: roadmap.title, quarters: parse<any[]>(roadmap.quarters, []), targetDate: roadmap.targetDate, goal: roadmap.goal } : null,
+    events: events.map((e) => ({ id: e.id, title: e.title, startAt: e.startAt, kind: e.kind, mode: e.mode, hue: 0, host: e.host, joined: e.rsvps.length > 0 })),
+    feed: feed.map((p) => ({
+      id: p.id, content: p.content, createdAt: p.createdAt, isStory: p.isStory, anonymous: p.anonymous,
+      likeCount: p.likeCount, commentCount: p._count.comments,
+      author: p.anonymous ? { id: "anon", name: "Anonymous", avatarHue: 120, verified: "none", role: "student", country: "" } : p.author,
+    })),
+    activity: await db.dailyActivity.findMany({ where: { userId: me.id }, orderBy: { day: "asc" } }),
+  });
+}

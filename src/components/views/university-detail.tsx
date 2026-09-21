@@ -1,0 +1,161 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useApp } from "@/lib/store";
+import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
+import { PullQuote, Stat } from "@/components/ui-extra";
+import { Button } from "@/components/ui/button";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft } from "lucide-react";
+import type { University, Scholarship } from "@/lib/types";
+
+export function UniversityDetail({ id }: { id: string }) {
+  const { go, compareIds, toggleCompare, toast } = useApp();
+  const [uni, setUni] = useState<University | null>(null);
+  const [scholarships, setScholarships] = useState<Scholarship[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const release = queueMicrotask(() => setLoading(true));
+    api<{ university: University; scholarships: Scholarship[] }>(`/api/universities?id=${id}`)
+      .then((r) => { setUni(r.university); setScholarships(r.scholarships); })
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  if (loading || !uni) return <div className="py-16"><div className="h-48 rounded-xl bg-secondary/50 animate-pulse-soft mb-4" /><div className="h-6 w-2/3 bg-secondary/50 rounded animate-pulse-soft" /></div>;
+
+  const hue = (uni.name.length * 37) % 360;
+  const totalCost = uni.tuitionIntl + uni.livingCost;
+  const localTotal = uni.tuitionLocal + uni.livingCost;
+
+  const shortlist = async () => {
+    try {
+      await api("/api/applications", { method: "POST", body: { universityId: uni.id, program: uni.fields[0] ?? "Undecided program", status: "shortlisted" } });
+      toast({ title: "Added to shortlist", body: "Track it in the Command Center.", variant: "success" });
+    } catch (e: any) { toast({ title: "Note", body: "It may already be on your list — check the Command Center." }); }
+  };
+
+  return (
+    <div className="py-8 animate-fadein max-w-5xl">
+      <Button variant="ghost" size="sm" className="mb-5 -ml-2" onClick={() => go("atlas")}><ArrowLeft size={14} className="mr-1" /> Back to Atlas</Button>
+
+      {/* ——— Magazine masthead ——— */}
+      <header className="relative overflow-hidden rounded-2xl border hairline mb-8">
+        <div className="h-36 md:h-48" style={{ background: `linear-gradient(120deg, hsl(${hue}, 38%, 32%), hsl(${(hue + 40) % 360}, 34%, 24%))` }} aria-hidden="true">
+          <div className="h-full opacity-20" style={{ backgroundImage: "radial-gradient(circle at 30% 60%, white 1px, transparent 1.4px)", backgroundSize: "26px 26px" }} />
+        </div>
+        <div className="bg-card px-6 md:px-10 py-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-accent font-semibold mb-2">
+                <MapPin size={12} /> {uni.city}, {uni.country} · {uni.region}
+              </div>
+              <h1 className="font-display text-3xl md:text-4xl font-semibold leading-tight">{uni.name}</h1>
+              <p className="text-sm text-muted-foreground mt-2">Founded {uni.founded} · {uni.size} · {uni.website && <a href={uni.website} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">website <ExternalLink size={11} /></a>}</p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => { toggleCompare(uni.id); toast({ title: compareIds.includes(uni.id) ? "Removed from compare" : "Added to compare", body: "Open Compare to see it side-by-side." }); }}>
+                <Scale size={14} className="mr-1.5" /> {compareIds.includes(uni.id) ? "In compare" : "Compare"}
+              </Button>
+              <Button size="sm" onClick={shortlist}><Star size={14} className="mr-1.5" /> Shortlist</Button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="grid lg:grid-cols-[1.6fr_1fr] gap-10">
+        <div className="min-w-0">
+          <p className="dropcap text-[15px] leading-[1.85] text-foreground/90">{uni.description}</p>
+
+          {uni.avgGpa > 0 && (
+            <PullQuote>
+              Typical admitted cohort sits near a {uni.avgGpa.toFixed(2)} GPA{uni.avgSat ? ` and ${uni.avgSat} SAT` : ""} — run an estimate in the AI Counselor to see where you stand.
+            </PullQuote>
+          )}
+
+          {/* programs */}
+          <section className="mt-8">
+            <h2 className="font-display text-xl font-semibold mb-3.5">Fields of strength</h2>
+            <div className="flex flex-wrap gap-2">
+              {uni.fields.map((f) => <span key={f} className="rounded-full border border-primary/30 text-primary text-xs px-3 py-1.5">{f}</span>)}
+            </div>
+          </section>
+
+          {/* deadlines */}
+          <section className="mt-8">
+            <h2 className="font-display text-xl font-semibold mb-3.5 flex items-center gap-2"><CalendarDays size={17} className="text-primary" /> Deadlines by intake</h2>
+            <div className="rounded-xl border hairline divide-y hairline overflow-hidden">
+              {uni.deadlines.map((d) => {
+                const days = daysUntil(d.date);
+                return (
+                  <div key={`${d.intake}-${d.date}`} className="flex items-center gap-4 px-4 py-3 bg-card">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium">{d.intake}</div>
+                      <div className="text-xs text-muted-foreground">{d.note}</div>
+                    </div>
+                    <div className="text-sm font-medium">{fmtDate(d.date)}</div>
+                    {days > 0 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary">{days}d</span>}
+                  </div>
+                );
+              })}
+              {uni.deadlines.length === 0 && <div className="px-4 py-4 text-sm text-muted-foreground">No public deadlines on file — check the website.</div>}
+            </div>
+          </section>
+
+          {/* requirements + visa */}
+          <section className="mt-8 grid sm:grid-cols-2 gap-5">
+            <div>
+              <h2 className="font-display text-lg font-semibold mb-3 flex items-center gap-2"><GraduationCap size={16} className="text-primary" /> Requirements</h2>
+              <ul className="space-y-1.5 text-sm text-muted-foreground">
+                {uni.tests.map((t) => <li key={t} className="flex gap-2"><span className="text-accent">–</span>{t}</li>)}
+              </ul>
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-semibold mb-3 flex items-center gap-2"><Plane size={16} className="text-primary" /> Visa notes</h2>
+              <p className="text-sm text-muted-foreground leading-relaxed">{uni.visaNotes || "Standard student visa process — verify with the consulate."}</p>
+            </div>
+          </section>
+        </div>
+
+        {/* ——— Cost rail ——— */}
+        <aside className="space-y-6">
+          <div className="rounded-2xl border hairline bg-card p-5 card-shadow">
+            <h2 className="font-display text-lg font-semibold mb-4">Financial reality check</h2>
+            <div className="space-y-3">
+              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Tuition (international)</span><strong>{fmtMoney(uni.tuitionIntl)}</strong></div>
+              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Living costs (est.)</span><strong>{fmtMoney(uni.livingCost)}</strong></div>
+              <div className="flex justify-between text-sm border-t hairline pt-3"><span className="text-muted-foreground font-medium">Total / year</span><strong className="text-accent">{fmtMoney(totalCost)}</strong></div>
+              {uni.tuitionLocal !== uni.tuitionIntl && (
+                <div className="flex justify-between text-xs text-muted-foreground"><span>Domestic students pay</span><span>{fmtMoney(localTotal)} total</span></div>
+              )}
+            </div>
+            <Button size="sm" variant="outline" className="w-full mt-4" onClick={() => go("tools")}>Open cost planner</Button>
+          </div>
+
+          <div className="rounded-2xl border hairline bg-card p-5">
+            <h2 className="font-display text-lg font-semibold mb-4">At a glance</h2>
+            <div className="grid grid-cols-2 gap-5">
+              <Stat value={uni.ranking ? `#${uni.ranking}` : "—"} label="Ranking" />
+              <Stat value={uni.acceptanceRate ? `${uni.acceptanceRate}%` : "N/A"} label="Acceptance" />
+              <Stat value={uni.languages.join(", ")} label="Languages" />
+              <Stat value={uni.size.split(" ")[0]} label="Students" />
+            </div>
+          </div>
+
+          {scholarships.length > 0 && (
+            <div className="rounded-2xl border hairline bg-card p-5">
+              <h2 className="font-display text-lg font-semibold mb-3.5 flex items-center gap-2"><Landmark size={16} className="text-accent" /> Linked scholarships</h2>
+              <div className="space-y-3">
+                {scholarships.map((s) => (
+                  <div key={s.id} className="border hairline rounded-lg p-3 hover:bg-secondary/40 transition-colors cursor-pointer" onClick={() => go("scholarships")}>
+                    <div className="text-sm font-medium leading-snug">{s.name}</div>
+                    <div className="text-xs text-muted-foreground mt-1">{fmtMoney(s.amount)}{s.recurring ? " / yr" : ""} · deadline {fmtDate(s.deadline)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

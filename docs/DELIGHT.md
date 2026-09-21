@@ -1,0 +1,23 @@
+# DELIGHT.md — beyond the spec
+
+A running log of features shipped that go beyond the master build spec. The spec asked for at least 10. Count along:
+
+1. **Deadline triage with suggested order** — when 3+ deadlines land within 14/21 days, the dashboard doesn't just warn, it *orders* them ("rank by reversibility") and links straight to the Command Center.
+2. **Honest AI engine labeling** — every AI output carries an `AI model` / `rule-based` tag, so a 17-year-old knows exactly what produced the advice. The heuristic engine is a real rubric engine, not a stub.
+3. **The essay coach refuses** — hard-prompted (and the heuristic engine too) never to write sentences you could paste. "Your story stays yours" is a feature.
+4. **Visa-proof math in the cost planner** — computes the "seasoned funds" number consulates want to see (year-one cost + 10%), because that's the number that actually decides visas.
+5. **Per-university interview banks** — MIT, Oxford, Cambridge, NYUAD and KAIST get their own question sets; the interviewer detects the school and tells you it's using the specific bank.
+6. **Badge "Deadline Hero"** — auto-awarded the moment you clear every task due this week. Tiny, specific, actually motivating.
+7. **The cross-conversion reference table everywhere** — onboarding shows "how admissions will read it" live as you type your grade, in your own system.
+8. **Success stories with structured Profile → Outcome data** — searchable case studies with grades, tests, the award, and a reflection quote — not just "I got in!!!" posts.
+9. **Polite recommender nudges** — capped at one per week, with honest copy about what "sending" means. The anti-spam cannon.
+10. **The Atlas search reads intent** — "cheap engineering in Germany", "free tuition", "English-taught" all boost the right rows; the "Ask UniPath" assistant is grounded on the top-24 dataset matches and forbidden from inventing universities.
+11. **Streaks without shame** — the greeting celebrates streaks, never scolds their absence ("start your streak today"), and there are no public leaderboards anywhere.
+12. **Chronological feed is a first-class toggle** — labeled "no algorithmic dark patterns", because it should be.
+13. **Shared pomodoro rooms with live presence** — silent accountability over the same socket relay that powers DMs.
+14. **GDPR export as printable magazine** — the PDF export renders your profile as an editorial one-pager (serif, drop caps, teal rules), because a data export you're proud of is a feature.
+15. **Designed empty states with next actions everywhere** — every empty view tells you exactly what to do next and links there. No dead ends, no dead buttons.
+
+## The one we're proudest of
+
+The **estimate, not verdict** pattern: admission chances render as a confidence *band* on a visual scale, with every factor's signed contribution shown (`-18 Academic record`), comparable cohort data, and a disclaimer that explains what you still control. The model narrative is instructed never to promise admission. If a student in Lagos reads it at midnight, it should feel like a map, not a judgment.

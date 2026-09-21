@@ -1,0 +1,85 @@
+# UniPath
+
+> Every student's road to university. Free, open-source, and built for the student on a $50 phone over 3G — then for everyone else.
+
+UniPath increases every student's odds of university admission and scholarships — and turns a lonely journey into a social, supported one. Three pillars:
+
+1. **Path** — roadmaps, AI coaching, an application command center, a document vault, portfolio tools
+2. **Atlas** — the world's universities and scholarships, searchable and comparable
+3. **People** — communities, matching, real-time DMs, events, mentorship, success stories
+
+## Philosophy
+
+- **FOSS forever.** AGPL-3.0. No proprietary dependencies in the core, self-hostable with one command.
+- **Free.** No paywalls, no ads, no tracking pixels, no data selling. Telemetry is opt-in and anonymous only (and currently: none at all).
+- **Global by default.** Design first for a student in Lagos, Dushanbe or Lima on a $50 phone over 3G.
+- **No dark patterns.** A chronological feed option, granular notifications, honest AI labeling.
+- **AI assists, never replaces.** It coaches essays but refuses to write them. Admission chances are explained estimates with confidence bands — never verdicts.
+
+## Quickstart
+
+```bash
+# with Docker (recommended for self-hosting)
+docker compose up        # → http://localhost:3000 with seeded data
+
+# locally
+bun install
+bun run db:push          # create the SQLite schema
+bun prisma/seed.ts       # seed 68 universities, 20 scholarships, demo people & feed
+bun run dev              # → http://localhost:3000
+bun run dev              # in ./mini-services/unipath-chat for real-time DMs
+```
+
+Sign in with a demo account to explore instantly:
+
+- **amara@unipath.demo** — the full journey: applications, roadmap, stories, streaks
+- **yusuf@unipath.demo** — a new member mid-onboarding
+- **fatima@unipath.demo** — a verified alumni mentor
+
+## What's inside
+
+| Module | Highlights |
+| --- | --- |
+| Onboarding | Adaptive wizard, 8 grading systems (US 4.0, %, IB, A-Levels, Abitur, Bac, CGPA-10, Gaokao) with live cross-conversion, test timeline |
+| Atlas | Natural-language search ("affordable CS in Europe taught in English"), faceted filters, magazine-style university profiles, side-by-side comparison (up to 4), shortlists |
+| Scholarships | Eligibility matching with explained reasons, deadline countdowns, per-profile ranking |
+| Command Center | Kanban + calendar + timeline views, deadline triage ("3 deadlines in 10 days — here's the order"), task lists with subtasks, recommender tracker with polite nudges |
+| Document vault | Autosave, version history, encoded at rest, reusable across applications |
+| Roadmap | Quarterly visual plan, generated from your profile, fully editable and shareable |
+| AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write, mock interviews with per-university question banks, gap analysis with 90-day plans |
+| Portfolio | Structured entries (Common App aligned), import from JSON/LinkedIn CSV/Europass XML, export to PDF/JSON/public link |
+| Community | Feed with chronological/engagement toggle, anonymous posting, threaded comments, bookmarks, structured success stories |
+| People | "Similar journey" matching on shared attributes only, verified mentors with slots |
+| Messages | Real-time DMs over WebSockets: typing indicators, read receipts, report/block |
+| Events | Anyone can host — study rooms, AMAs, hackathons, fairs; RSVP + waitlists, iCal export, timezone-aware |
+| Tools | Cross-system GPA converter, total-cost planner with visa-proof math, shared pomodoro rooms |
+| Trust & safety | Report/block/mute, verified badges, mod audit trail, community guidelines, wellbeing-first copy |
+| Gamification | Streaks and milestone badges — never public leaderboards |
+
+## The AI layer (pluggable adapter)
+
+UniPath's AI features run behind an adapter in `src/lib/ai.ts`:
+
+- **Model engine** — any OpenAI-compatible endpoint (the bundled `z-ai-web-dev-sdk` works out of the box; point it at Ollama or an on-prem gateway in a self-hosted deployment).
+- **Heuristic engine** — a deterministic, honest rule-based fallback that powers every feature with zero model configured. The UI always labels which engine produced what you're reading (`AI model` vs `rule-based`).
+
+Every AI session is stored, diffable, user-editable and exportable. The essay coach critiques on five rubric axes (hook, structure, specificity, voice, grammar) and hard-refuses to produce prose.
+
+## Design system — "Scholarly Editorial"
+
+Fraunces (display serif) + Inter (UI), warm paper `#FAF7F2`, ink `#1C1B22`, botanical teal `#14524B`, terracotta `#C86B3C`. Dark theme is warm charcoal `#15151A` — never pure black. User customization: accent picker, density, reduced motion. Motion is 150–250ms ease-out, purposeful only, and respects `prefers-reduced-motion`. No purple-gradient heroes, no glassmorphism, no lorem ipsum, no dead buttons.
+
+## Data sources
+
+University and scholarship data is seeded from **open data only**: Wikidata, univ.cc (WHED), US College Scorecard, UK HESA, public fee pages. Figures are annual USD approximations for planning. The bundled dataset covers 68 institutions across 25+ countries; the refresh pipeline (see `docs/ARCHITECTURE.md`) scales to the 2,000+ launch target. The public read-only API (`/api/universities`, `/api/scholarships`, `/api/wiki`) is open by design — the dataset is a public good.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Delight log — features beyond spec](docs/DELIGHT.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
+
+## License
+
+AGPL-3.0 — see [LICENSE](LICENSE). Free forever, like education should be.

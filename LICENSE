@@ -1,0 +1,26 @@
+UniPath — every student's road to university
+Copyright (C) 2026 UniPath contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+The complete AGPL-3.0 license text is published at
+https://www.gnu.org/licenses/agpl-3.0.txt and must accompany every
+distribution of this work, including network-service deployments
+(section 13: if you run a modified version as a network service, you
+must offer its source to that service's users).
+
+Additional permission under section 7 (optional, applies to this
+repository only): bundling this software inside a container image and
+distributing that image does not by itself constitute a modified
+version, provided the source of every layer is offered alongside it.

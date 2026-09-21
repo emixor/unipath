@@ -1,0 +1,73 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { parse, serializeUniversity } from "@/lib/server-utils";
+
+export const runtime = "nodejs";
+
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const id = sp.get("id");
+  const slug = sp.get("slug");
+
+  if (id || slug) {
+    const uni = await db.university.findUnique({
+      where: id ? { id } : { slug: slug! },
+      include: { scholarships: true },
+    });
+    if (!uni) return Response.json({ error: "University not found" }, { status: 404 });
+    return Response.json({ university: serializeUniversity(uni), scholarships: uni.scholarships });
+  }
+
+  const q = (sp.get("q") ?? "").trim().toLowerCase();
+  const country = sp.get("country") ?? "";
+  const field = sp.get("field") ?? "";
+  const language = sp.get("language") ?? "";
+  const region = sp.get("region") ?? "";
+  const tuitionMax = Number(sp.get("tuitionMax") ?? 0);
+  const scholarship = sp.get("scholarship") === "1";
+  const sort = sp.get("sort") ?? "rank";
+
+  const all = await db.university.findMany({ include: { scholarships: { select: { id: true } } } });
+  let items = all.map((u) => {
+    const s = serializeUniversity(u);
+    return { ...s, scholarshipCount: u.scholarships.length };
+  });
+
+  // Natural-language search: tokens matched across name/country/city/fields/languages/description
+  if (q) {
+    const tokens = q.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const stop = new Set(["programs", "program", "university", "universities", "in", "for", "with", "taught", "and", "the", "affordable", "cheap", "of", "at", "a", "english"]);
+    const meaningful = tokens.filter((t) => !stop.has(t));
+    items = items.map((u) => {
+      const hay = [u.name, u.country, u.city, u.region, u.description, u.fields.join(" "), u.languages.join(" "), u.tests.join(" ")].join(" ").toLowerCase();
+      let score = 0;
+      for (const t of meaningful) {
+        if (hay.includes(t)) score += 10;
+        if (u.name.toLowerCase().includes(t)) score += 12;
+      }
+      // affordability / language heuristics
+      if (/(cheap|affordable|low|budget)/.test(q)) score += Math.max(0, (30000 - u.tuitionIntl) / 1500);
+      if (/english/.test(q) && u.languages.some((l) => /english/i.test(l))) score += 15;
+      if (/free|no tuition/.test(q) && u.tuitionIntl < 2000) score += 25;
+      return { u, score };
+    }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).map((x) => x.u);
+  }
+
+  if (country) items = items.filter((u) => u.country === country);
+  if (region) items = items.filter((u) => u.region === region);
+  if (field) items = items.filter((u) => u.fields.some((f) => f.toLowerCase().includes(field.toLowerCase())));
+  if (language) items = items.filter((u) => u.languages.some((l) => l.toLowerCase().includes(language.toLowerCase())));
+  if (tuitionMax > 0) items = items.filter((u) => u.tuitionIntl <= tuitionMax);
+  if (scholarship) items = items.filter((u) => u.scholarshipCount > 0);
+
+  if (sort === "tuition-asc") items.sort((a, b) => a.tuitionIntl - b.tuitionIntl);
+  else if (sort === "tuition-desc") items.sort((a, b) => b.tuitionIntl - a.tuitionIntl);
+  else if (sort === "name") items.sort((a, b) => a.name.localeCompare(b.name));
+  else items.sort((a, b) => (a.ranking || 999) - (b.ranking || 999));
+
+  const countries = [...new Set(all.map((u) => u.country))].sort();
+  const regions = [...new Set(all.map((u) => u.region))].filter(Boolean).sort();
+  const languages = [...new Set(all.flatMap((u) => parse<string[]>(u.languages, [])))].sort();
+
+  return Response.json({ universities: items.slice(0, 120), total: items.length, countries, regions, languages });
+}

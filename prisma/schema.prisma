@@ -1,0 +1,377 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String
+  passwordHash   String?
+  role           String    @default("student") // student | alumni | counselor | rep | parent | admin | org
+  avatarHue      Int       @default(160)
+  bio            String    @default("")
+  country        String    @default("")
+  city           String    @default("")
+  languages      String    @default("[]") // JSON string[]
+  field          String    @default("") // intended field of study
+  targetLevel    String    @default("") // bachelor | master | phd
+  targetCountries String   @default("[]")
+  budgetBand     String    @default("") // low | medium | high | full-ride
+  stage          String    @default("") // exploring | shortlisting | testing | applying | decided
+  examTimeline   String    @default("[]") // JSON [{exam, date, note}]
+  grades         String    @default("{}") // JSON {system, value, max}
+  tests          String    @default("[]") // JSON [{exam, score, max, date}]
+  visibility     String    @default("{}") // JSON {section: public|connections|private}
+  onboarded      Boolean   @default(false)
+  verified       String    @default("none") // none | student-email | alumni | rep | counselor
+  streakCount    Int       @default(0)
+  lastActiveDay  String    @default("")
+  accent         String    @default("terracotta")
+  density        String    @default("comfortable")
+  reducedMotion  Boolean   @default(false)
+  quietHours     String    @default("{}") // JSON {from,to}
+  focusMode      Boolean   @default(false)
+  anonDefault    Boolean   @default(false)
+  mentor         Boolean   @default(false) // offers mentorship
+  slots          String    @default("[]") // JSON [{when, note}]
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  sessions       Session[]
+  applications   Application[]
+  tasks          Task[]
+  docs           VaultDoc[]
+  recommenders   Recommender[]
+  roadmaps       Roadmap[]
+  aiSessions     AiSession[]
+  portfolio      PortfolioEntry[]
+  posts          Post[]
+  comments       Comment[]
+  likes          Like[]
+  bookmarks      Bookmark[]
+  messages       Message[]
+  conversationsA Conversation[] @relation("userA")
+  conversationsB Conversation[] @relation("userB")
+  rsvps          Rsvp[]
+  badges         Badge[]
+  notifications  Notification[]
+  activities     DailyActivity[]
+  followers      Follow[] @relation("following")
+  following      Follow[] @relation("follower")
+  events         Event[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device    String   @default("")
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+}
+
+model University {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  name           String
+  country        String
+  countryCode    String
+  city           String
+  region         String   @default("")
+  website        String   @default("")
+  description    String   @default("")
+  founded        Int      @default(0)
+  size           String   @default("") // e.g. "38,000 students"
+  acceptanceRate Float?   // null when not public
+  tuitionIntl    Int      @default(0) // USD / year
+  tuitionLocal   Int      @default(0)
+  livingCost     Int      @default(0) // USD / year estimate
+  currency       String   @default("USD")
+  languages      String   @default("[]")
+  fields         String   @default("[]")
+  deadlines      String   @default("[]") // JSON [{intake, date, note}]
+  tests          String   @default("[]") // required tests
+  visaNotes      String   @default("")
+  lat            Float    @default(0)
+  lng            Float    @default(0)
+  ranking        Int      @default(0)
+  avgGpa         Float    @default(0) // normalized 4.0 of admitted cohort
+  avgSat         Int      @default(0) // 0 = not used
+  source         String   @default("Wikidata + univ.cc (WHED)")
+  applications   Application[]
+  scholarships   Scholarship[]
+}
+
+model Scholarship {
+  id                 String   @id @default(cuid())
+  name               String
+  provider           String
+  kind               String   @default("merit") // merit | need | field | country | athletic
+  amount             Int      @default(0) // USD
+  recurring          Boolean  @default(true)
+  deadline           DateTime?
+  countryEligibility String   @default("[]") // [] = any
+  fields             String   @default("[]") // [] = any
+  levels             String   @default("[]") // bachelor/master/phd, [] = any
+  minGpa             Float    @default(0) // normalized 4.0, 0 = none
+  needsEssay         Boolean  @default(false)
+  description        String   @default("")
+  url                String   @default("")
+  universityId       String?
+  university         University? @relation(fields: [universityId], references: [id])
+}
+
+model Application {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  universityId String
+  university   University @relation(fields: [universityId], references: [id])
+  program      String
+  degree       String    @default("bachelor")
+  intake       String    @default("Fall 2026")
+  status       String    @default("shortlisted") // shortlisted | researching | progress | submitted | decision
+  decision     String    @default("none") // none | offer | waitlist | reject
+  deadline     DateTime?
+  notes        String    @default("")
+  priority     Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  tasks        Task[]
+}
+
+model Task {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applicationId String?
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  title         String
+  detail        String    @default("")
+  subtasks      String    @default("[]") // JSON [{label, done}]
+  estimateMins  Int       @default(0)
+  done          Boolean   @default(false)
+  due           DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model VaultDoc {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  kind      String   @default("other") // essay | transcript | cv | loi | recommendation | certificate | other
+  content   String   @default("") // at-rest encoded (base64 of text)
+  versions  String   @default("[]") // JSON [{content, savedAt}]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Recommender {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  email           String    @default("")
+  relationship    String    @default("")
+  status          String    @default("requested") // requested | accepted | submitted | declined
+  due             DateTime?
+  lastReminderAt  DateTime?
+  note            String    @default("")
+  createdAt       DateTime  @default(now())
+}
+
+model Roadmap {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String   @default("My road")
+  goal       String   @default("")
+  targetDate String   @default("")
+  quarters   String   @default("[]") // JSON [{q, label, items:[{id,label,done,tag}]}]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model AiSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String   // audit | estimate | essay | interview | gap | plan
+  title     String   @default("")
+  input     String   @default("{}")
+  output    String   @default("{}")
+  engine    String   @default("heuristic") // model | heuristic
+  createdAt DateTime @default(now())
+}
+
+model PortfolioEntry {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        String   @default("project") // project | award | activity | research | volunteering | work
+  title       String
+  org         String   @default("")
+  period      String   @default("")
+  description String   @default("")
+  highlights  String   @default("[]")
+  url         String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content   String
+  tags      String   @default("[]")
+  anonymous Boolean  @default(false)
+  isStory   Boolean  @default(false)
+  outcome   String   @default("") // JSON structured profile->outcome for stories
+  hue       Int      @default(160)
+  likeCount Int      @default(0)
+  createdAt DateTime @default(now())
+  comments  Comment[]
+  likes     Like[]
+  bookmarks Bookmark[]
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content   String
+  anonymous Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@unique([postId, userId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@unique([postId, userId])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  follower    User     @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followingId String
+  following   User     @relation("following", fields: [followingId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  @@unique([followerId, followingId])
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  userAId   String
+  userA     User     @relation("userA", fields: [userAId], references: [id], onDelete: Cascade)
+  userBId   String
+  userB     User     @relation("userB", fields: [userBId], references: [id], onDelete: Cascade)
+  updatedAt DateTime @updatedAt
+  messages  Message[]
+  @@unique([userAId, userBId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  content        String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+}
+
+model Event {
+  id          String   @id @default(cuid())
+  hostId      String
+  host        User     @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  title       String
+  kind        String   @default("study") // study | webinar | ama | hackathon | meetup | fair
+  mode        String   @default("online") // online | offline | hybrid
+  location    String   @default("")
+  startAt     DateTime
+  endAt       DateTime
+  timezone    String   @default("UTC")
+  capacity    Int      @default(50)
+  description String   @default("")
+  tags        String   @default("[]")
+  hue         Int      @default(160)
+  rsvps       Rsvp[]
+  createdAt   DateTime @default(now())
+}
+
+model Rsvp {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    String   @default("going") // going | waitlist | no
+  createdAt DateTime @default(now())
+  @@unique([eventId, userId])
+}
+
+model Badge {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code      String
+  earnedAt  DateTime @default(now())
+  @@unique([userId, code])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String   @default("system") // like | comment | follow | message | deadline | badge | event | system
+  title     String
+  body      String   @default("")
+  ref       String   @default("") // view ref e.g. "atlas:uniId"
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model DailyActivity {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day    String // YYYY-MM-DD
+  points Int    @default(1)
+  @@unique([userId, day])
+}
+
+model WikiArticle {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  title     String
+  category  String   @default("systems")
+  body      String
+  updatedAt DateTime @updatedAt
+  reviewed  Boolean  @default(true)
+}

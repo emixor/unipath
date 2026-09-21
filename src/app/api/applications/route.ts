@@ -1,0 +1,79 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { currentUserFromRequest } from "@/lib/session";
+import { awardBadge } from "@/lib/server-utils";
+
+export const runtime = "nodejs";
+
+const STATUSES = ["shortlisted", "researching", "progress", "submitted", "decision"];
+
+async function me(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return null;
+  return user;
+}
+
+export async function GET(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const items = await db.application.findMany({
+    where: { userId: user.id },
+    include: { university: { select: { name: true, country: true, city: true, slug: true } } },
+    orderBy: [{ priority: "asc" }, { updatedAt: "desc" }],
+  });
+  return Response.json({ applications: items });
+}
+
+export async function POST(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  if (!b.universityId || !b.program) return Response.json({ error: "University and program are required" }, { status: 400 });
+  const uni = await db.university.findUnique({ where: { id: b.universityId } });
+  if (!uni) return Response.json({ error: "That university doesn't exist in the Atlas" }, { status: 400 });
+  const app = await db.application.create({
+    data: {
+      userId: user.id, universityId: b.universityId, program: b.program,
+      degree: b.degree ?? "bachelor", intake: b.intake ?? "Fall 2026",
+      status: STATUSES.includes(b.status) ? b.status : "shortlisted",
+      deadline: b.deadline ? new Date(b.deadline) : null, notes: b.notes ?? "",
+      priority: Number(b.priority ?? 9),
+    },
+    include: { university: { select: { name: true, country: true, city: true, slug: true } } },
+  });
+  await awardBadge(user.id, "first-application");
+  return Response.json({ application: app });
+}
+
+export async function PATCH(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const existing = await db.application.findUnique({ where: { id: b.id } });
+  if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
+  const data: any = {};
+  if (b.status && STATUSES.includes(b.status)) data.status = b.status;
+  if (b.decision) data.decision = b.decision;
+  if (b.program !== undefined) data.program = b.program;
+  if (b.notes !== undefined) data.notes = b.notes;
+  if (b.priority !== undefined) data.priority = Number(b.priority);
+  if (b.deadline !== undefined) data.deadline = b.deadline ? new Date(b.deadline) : null;
+  if (b.intake !== undefined) data.intake = b.intake;
+  const app = await db.application.update({ where: { id: b.id }, data, include: { university: { select: { name: true, country: true, city: true, slug: true } } } });
+  if (b.status === "submitted") await awardBadge(user.id, "submitted-first");
+  if (b.decision === "offer") {
+    await awardBadge(user.id, "first-offer");
+    await db.notification.create({ data: { userId: user.id, kind: "system", title: "Offer recorded!", body: `${app.university.name} — celebrate, then compare offers in the Atlas.`, ref: "applications" } });
+  }
+  return Response.json({ application: app });
+}
+
+export async function DELETE(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const existing = await db.application.findUnique({ where: { id: b.id } });
+  if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
+  await db.application.delete({ where: { id: b.id } });
+  return Response.json({ ok: true });
+}

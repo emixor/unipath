@@ -1,0 +1,12 @@
+{
+  "name": "UniPath — Every student's road to university",
+  "short_name": "UniPath",
+  "description": "Roadmaps, a global Atlas of universities and scholarships, AI coaching and a community that walks with you.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#14524B",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

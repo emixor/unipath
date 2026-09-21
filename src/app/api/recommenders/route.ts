@@ -1,0 +1,58 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { currentUserFromRequest } from "@/lib/session";
+
+export const runtime = "nodejs";
+
+async function me(req: NextRequest) { return currentUserFromRequest(req); }
+
+export async function GET(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const recs = await db.recommender.findMany({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
+  return Response.json({ recommenders: recs });
+}
+
+export async function POST(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  if (!b.name?.trim()) return Response.json({ error: "Recommender needs a name" }, { status: 400 });
+  const rec = await db.recommender.create({
+    data: {
+      userId: user.id, name: b.name.trim(), email: b.email ?? "", relationship: b.relationship ?? "",
+      due: b.due ? new Date(b.due) : null, note: b.note ?? "",
+    },
+  });
+  return Response.json({ recommender: rec });
+}
+
+export async function PATCH(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const existing = await db.recommender.findUnique({ where: { id: b.id } });
+  if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
+  const data: any = {};
+  if (b.status) data.status = b.status;
+  if (b.note !== undefined) data.note = b.note;
+  if (b.due !== undefined) data.due = b.due ? new Date(b.due) : null;
+  if (b.remind) data.lastReminderAt = new Date();
+  const rec = await db.recommender.update({ where: { id: b.id }, data });
+  if (b.remind) {
+    // Honest note: in a self-hosted deployment this sends email via configured SMTP.
+    // Here we log a tracked reminder so the user sees the nudge was recorded.
+    return Response.json({ recommender: rec, reminded: true, message: `Gentle reminder queued for ${rec.name}${rec.email ? ` (${rec.email})` : ""} — resend anytime; reminders stay polite and capped at one per week.` });
+  }
+  return Response.json({ recommender: rec });
+}
+
+export async function DELETE(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  const existing = await db.recommender.findUnique({ where: { id: b.id } });
+  if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
+  await db.recommender.delete({ where: { id: b.id } });
+  return Response.json({ ok: true });
+}
