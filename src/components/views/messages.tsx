@@ -54,19 +54,17 @@ export function MessagesView() {
     } finally { setLoadingThread(false); }
   };
 
-  // socket connection
+  // socket connection — gateway first, same-origin polling relay as fallback
+  // (when the reverse gateway isn't in the request path, XTransformPort has
+  // nothing to rewrite, so we re-dial through /api/socket-relay instead)
   useEffect(() => {
     if (!user) return;
     let sock: any;
-    (async () => {
-      const { io } = await import("socket.io-client");
-      sock = io("/?XTransformPort=3003", {
-        transports: ["websocket", "polling"], forceNew: true, reconnection: true, reconnectionAttempts: 5, reconnectionDelay: 1000, timeout: 10000,
-      });
-      socketRef.current = sock;
-      sock.on("connect", () => setConnected(true));
-      sock.on("disconnect", () => setConnected(false));
-      sock.on("chat:message", (data: { room: string; message: Msg; tempId?: string }) => {
+    let disposed = false;
+    const bind = (s: any) => {
+      s.on("connect", () => setConnected(true));
+      s.on("disconnect", () => setConnected(false));
+      s.on("chat:message", (data: { room: string; message: Msg; tempId?: string }) => {
         if (!data.room.includes(user.id)) return;
         if (active && data.room === convKey(user.id, active)) {
           setMessages((ms) => {
@@ -78,11 +76,31 @@ export function MessagesView() {
         }
         loadConvs();
       });
-      sock.on("chat:typing", (data: { room: string; from: string; typing: boolean }) => {
+      s.on("chat:typing", (data: { room: string; from: string; typing: boolean }) => {
         if (active && data.room === convKey(user.id, active) && data.from !== user.id) setTyping(data.typing);
       });
+    };
+    (async () => {
+      const { io } = await import("socket.io-client");
+      sock = io("/?XTransformPort=3003", {
+        transports: ["websocket", "polling"], forceNew: true, reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 1000, timeout: 8000,
+      });
+      socketRef.current = sock;
+      bind(sock);
+      sock.on("connect_error", () => {
+        if (disposed || sock.data?.relayTried) return;
+        sock.data = { relayTried: true };
+        sock.disconnect();
+        if (disposed) return;
+        sock = io("/", {
+          path: "/api/socket-relay", transports: ["polling"], forceNew: true,
+          reconnection: true, reconnectionAttempts: 6, reconnectionDelay: 1500, timeout: 12000,
+        });
+        socketRef.current = sock;
+        bind(sock);
+      });
     })();
-    return () => { sock?.disconnect(); };
+    return () => { disposed = true; sock?.disconnect(); };
   }, [user?.id]);
 
   useEffect(() => { setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth" }), 80); }, [messages.length, active]);

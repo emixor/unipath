@@ -15,6 +15,7 @@ export const BADGES: Record<string, { label: string; description: string }> = {
   "mentor-connect": { label: "Borrowed Compass", description: "Started a conversation with a mentor." },
   "portfolio-ready": { label: "Case Bound", description: "Built a portfolio with 3+ documented entries." },
   "deadline-hero": { label: "Deadline Hero", description: "Cleared every task that was due this week." },
+  "pact-keeper": { label: "Pact Keeper", description: "Checked in all 7 days of a study pact week. Your partner saw every dot." },
 };
 
 export const BADGE_CODES = Object.keys(BADGES);

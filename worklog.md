@@ -75,3 +75,27 @@ Stage Summary:
 - Key decisions: labeled extremes instead of weighted offer scores (honesty rule); static published FX table (self-hostable); localStorage draft mirror instead of service-worker queue (simple, reliable, no cache invalidation risk).
 - Known notes: FX rates are approximations (labeled in UI); dev server now runs as a detached setsid process started manually this session — if the sandbox restarts it, PRISMA_REV prevents stale-client issues; long-run: consider bumping PRISMA_REV to 3 after any future `prisma generate` if a new model 500s in dev.
 - Next-phase ideas: essay draft side-by-side diff in counselor, accountability partners, roommate matching, PWA service worker for full offline shell, counselor roster workspace (docs/ROADMAP.md).
+
+---
+Task ID: 4
+Agent: Z.ai Code (main)
+Task: Status assessment + agent-browser QA → restore dead chat relay, add Study Pacts (accountability partners), essay version diff, socket relay fallback, styling details, docs, handover.
+
+Work Log:
+- Status check: lint clean, homepage 200, dev.log clean. Found chat relay :3003 DOWN (killed by previous round's dev-server restart — kill pattern swept it). Restarted via `cd mini-services/unipath-chat && (setsid bun --hot index.ts >> /home/z/my-project/dev.log 2>&1 &)`.
+- Browser QA walk: dashboard widgets (nudge/triage/streak) ✓, landed one a11y-clean console ✓.
+- FEATURE — Study pacts (People pillar): new `StudyPact` Prisma model (initiator/partner, goal, weekStart, per-side JSON check-ins, active) + `/api/pacts` route (create with duplicate-pair guard, checkin with once-per-day + streak touch + "Pact Keeper" badge at 7/7, nudge rate-limited 1/day via notification-ref trick, close). People view got a third "Study pacts" tab: pact cards with two-row 7-dot week grids (today ringed), Check in / Nudge / Close actions; person cards got a propose-pact handshake button opening a goal dialog; seeded Amara ↔ Olumide pact ("45 focused minutes daily — essays & SAT math", partial week).
+- Dashboard: active pact card with the same week-dots visual + check-in state ("Today's dot is in — see you tomorrow." when done).
+- FEATURE — Essay version diff: new `lib/diff.ts` word-level LCS diff (tokenized whitespace-aware, O(n·m) with Uint32 table, 4M-cell safety fallback); vault History panel now has per-version "Compare" → inline diff view (additions teal tint, removals struck destructive, +n/−n word stats, "computed on your device" honesty label).
+- FEATURE — Socket relay fallback: new `/api/socket-relay` route forwarding socket.io polling traffic to :3003; messages client dials gateway first, on connect_error re-dials same-origin relay (polling). Verified: "live — connected" + live message rendered on bare :3000 (previously stuck "reconnecting…" outside the gateway). DMs now work in every deployment shape.
+- BUG FIXED — pacts route TDZ crash: `const me = await me(req)` shadowed the module helper (same class of bug as round 1's posts/events); renamed to `user`. Also fixed bare-pact serialization in PATCH error paths (missing include) and `touchStreak(me)`/`${me.name}` references.
+- BUG FIXED — documents.tsx JSX parse error (adjacent siblings in ternary branch) that 500'd the homepage; wrapped history list + diff block in a fragment.
+- STYLING PASS — kanban drag-target highlight (dashed primary border + count tint while dragging, dragLeave containment check); global button `active:scale-[0.98]` tactile press; dashboard pact week-dots matching People tab; landing People pillar now reads "pacts, mentors, peers, real stories".
+- Docs: DELIGHT.md → 20 items (added diff, pacts, relay fallback); README People row updated.
+- Final state: reseeded pristine; all 15 GET APIs 200 incl. new /api/pacts; lint clean; dev.log clean; browser console clean.
+
+Stage Summary:
+- Verified in-browser: propose pact → auto-tab-switch → check-in dots update → nudge rate-limit message; vault v1→current diff (+191/−42 words); DM live via relay fallback.
+- Key decisions: pacts are weekly with Monday-anchored windows (auto-renew on check-in past week edge); nudge rate-limit uses a dated notification ref (queryable, no new table); relay is polling-only (WebSocket can't upgrade through a Next route handler) and only used when the gateway dial fails.
+- Known risks: the chat mini-service dies whenever the main dev server is restarted with a broad `ps | grep bun run dev | xargs kill` — future restarts must kill only `next`-related PIDs and re-run the one-liner above if :3003 is down; PRISMA_REV=3 is current — bump to 4 after any future `prisma generate` if new models 500 in dev.
+- Next-phase ideas: wellbeing hub (spec §8, still absent), counselor roster workspace, PWA service-worker shell, essay coach reading vault docs directly, roommate matching (docs/ROADMAP.md).

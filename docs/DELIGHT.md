@@ -19,7 +19,9 @@ A running log of features shipped that go beyond the master build spec. The spec
 15. **Designed empty states with next actions everywhere** — every empty view tells you exactly what to do next and links there. No dead ends, no dead buttons.
 16. **The Decision Desk does honest arithmetic** — offers are compared by *labeled extremes* ("lowest 4-year net", "largest award"), never an opaque score. Renewable vs one-time money is kept apart, the visa "seasoned funds" number is computed for you, and the FX table is published on the page.
 17. **Offline draft mirror in the vault** — unsaved essay text is mirrored to your device as you type; if the connection drops mid-sentence (3G realities), a reload offers the draft back instead of losing it. The vault shows an offline indicator, and restored versions archive the current text first — nothing is ever silently overwritten.
-18. **Real version history you can act on** — every vault save archives the previous text with word counts and relative times, and any version can be restored in one click (the pre-restore text is archived too).
+18. **Real version history you can act on** — every vault save archives the previous text with word counts and relative times, any version can be restored in one click (the pre-restore text is archived too), and **Compare** renders a word-level diff (additions/Removals counted, computed on-device — deterministic, no AI needed).
+19. **Study pacts with gentle mechanics** — a weekly goal shared with one person: daily check-in dots for both sides, a "Pact Keeper" badge for a perfect 7/7 week, and nudges rate-limited to one per day ("the gentle rule"). No leaderboards, no public shame.
+20. **Realtime DMs that survive deployment shapes** — the chat client dials the gateway first and silently falls back to a same-origin polling relay, so typing indicators and live messages work whether you're behind the reverse gateway or a bare port.
 
 ## The one we're proudest of
 

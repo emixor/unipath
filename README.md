@@ -50,7 +50,7 @@ Sign in with a demo account to explore instantly:
 | AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write, mock interviews with per-university question banks, gap analysis with 90-day plans |
 | Portfolio | Structured entries (Common App aligned), import from JSON/LinkedIn CSV/Europass XML, export to PDF/JSON/public link |
 | Community | Feed with chronological/engagement toggle, anonymous posting, threaded comments, bookmarks, structured success stories |
-| People | "Similar journey" matching on shared attributes only, verified mentors with slots |
+| People | "Similar journey" matching on shared attributes only, verified mentors with slots, study pacts with daily check-in dots and once-a-day gentle nudges |
 | Messages | Real-time DMs over WebSockets: typing indicators, read receipts, report/block |
 | Events | Anyone can host — study rooms, AMAs, hackathons, fairs; RSVP + waitlists, iCal export, timezone-aware |
 | Tools | Cross-system GPA converter, total-cost planner with visa-proof math, shared pomodoro rooms |

@@ -66,7 +66,7 @@ export function Landing() {
           <div className="mt-auto grid grid-cols-3 gap-6 pt-12 max-w-md">
             {[
               { icon: BookOpen, label: "Atlas", sub: "universities & scholarships, searchable" },
-              { icon: Users, label: "People", sub: "mentors, peers, real stories" },
+              { icon: Users, label: "People", sub: "pacts, mentors, peers, real stories" },
               { icon: Sparkles, label: "Coaching", sub: "AI that assists, never replaces" },
             ].map((f) => (
               <div key={f.label}>

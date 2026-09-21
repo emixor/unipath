@@ -6,13 +6,14 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake } from "lucide-react";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users } from "lucide-react";
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
   urgent: { id: string; name: string; program: string; deadline: string; days: number }[];
   deadlineAlert: { count: number; window: number; order: { name: string; deadline: string }[] } | null;
   offerNudge: { university: string; decideBy: string | null } | null;
+  pact: { id: string; goal: string; days: string[]; other: { id: string; name: string; avatarHue: number }; checkedInToday: boolean; myCheckIns: string[]; theirCheckIns: string[] } | null;
   tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number }[]; overdue: number; today: number; totalOpen: number };
   roadmap: { title: string; quarters: { q: string; label: string; items: { id: string; label: string; done: boolean; tag: string }[] }[]; targetDate: string; goal: string } | null;
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
@@ -110,6 +111,57 @@ export function DashboardView() {
           </div>
         </section>
       )}
+
+      {/* ——— Study pact card ——— */}
+      {d.pact && (() => {
+        const dayLetters = ["M", "T", "W", "T", "F", "S", "S"];
+        const today = new Date().toISOString().slice(0, 10);
+        const dots = (filled: string[], label: string) => (
+          <div className="flex items-center gap-2">
+            <span className="text-[10.5px] text-muted-foreground w-14 shrink-0 truncate">{label}</span>
+            <div className="flex gap-1">
+              {d.pact!.days.map((day, i) => {
+                const on = filled.includes(day);
+                return (
+                  <span key={day} aria-hidden="true"
+                    className={`w-3.5 h-3.5 rounded-full border inline-flex items-center justify-center text-[7px] font-semibold
+                      ${on ? "bg-primary border-primary text-primary-foreground" : "hairline bg-secondary/40 text-muted-foreground/50"}
+                      ${day === today && !on ? "ring-2 ring-accent/50 border-accent/60" : ""}`}>
+                    {on ? "✓" : dayLetters[i]}
+                  </span>
+                );
+              })}
+            </div>
+            <span className="text-[10.5px] text-muted-foreground tabular-nums ml-auto">{filled.length}/7</span>
+          </div>
+        );
+        return (
+          <section className="rounded-xl border hairline bg-card p-5 animate-rise">
+            <div className="flex items-start gap-3">
+              <HueAvatar name={d.pact.other.name} hue={d.pact.other.avatarHue} size={38} />
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display font-semibold text-lg">Study pact</h2>
+                  <span className="text-[11px] text-muted-foreground">with {d.pact.other.name}</span>
+                </div>
+                <p className="text-sm mt-1 mb-3">"{d.pact.goal}"</p>
+                <div className="space-y-1.5 rounded-lg border hairline bg-secondary/25 p-3 max-w-sm">
+                  {dots(d.pact.myCheckIns, "You")}
+                  {dots(d.pact.theirCheckIns, d.pact.other.name.split(" ")[0])}
+                </div>
+                <div className="flex items-center gap-2 mt-3">
+                  {d.pact.checkedInToday ? (
+                    <span className="text-xs text-primary font-medium inline-flex items-center gap-1.5"><CheckCircle2 size={14} /> Today's dot is in — see you tomorrow.</span>
+                  ) : (
+                    <Button size="sm" onClick={() => go("people")}>Check in today <ArrowRight size={13} className="ml-1" /></Button>
+                  )}
+                  <span className="text-[11px] text-muted-foreground ml-auto inline-flex items-center gap-1"><Users size={11} /> managed in People → Study pacts</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       <div className="grid lg:grid-cols-[1.5fr_1fr] gap-8">
         <div className="space-y-10 min-w-0">

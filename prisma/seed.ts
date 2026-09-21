@@ -140,7 +140,7 @@ async function main() {
   await db.like.deleteMany(); await db.bookmark.deleteMany(); await db.comment.deleteMany();
   await db.post.deleteMany(); await db.portfolioEntry.deleteMany(); await db.aiSession.deleteMany();
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.vaultDoc.deleteMany();
-  await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany();
+  await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
   await db.scholarship.deleteMany();
   await db.university.deleteMany(); await db.wikiArticle.deleteMany(); await db.dailyActivity.deleteMany();
   await db.session.deleteMany(); await db.user.deleteMany();
@@ -269,6 +269,16 @@ async function main() {
   for (const [a, b] of follows) {
     if (a !== b) await db.follow.create({ data: { followerId: USERS[a].id, followingId: USERS[b].id } }).catch(() => {});
   }
+
+  // Study pacts — Amara & Olumide hold each other to 45 focused minutes a day
+  const monday = (() => { const m = new Date(); const dow = (m.getDay() + 6) % 7; m.setDate(m.getDate() - dow); m.setHours(0, 0, 0, 0); return m; })();
+  const dayKey = (offset: number) => { const d = new Date(monday); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10); };
+  await db.studyPact.create({ data: {
+    goal: "45 focused minutes daily — essays & SAT math",
+    initiatorId: olumide.id, partnerId: amara.id, weekStart: monday,
+    checkInsInitiator: JSON.stringify([dayKey(0), dayKey(1), dayKey(2)]),
+    checkInsPartner: JSON.stringify([dayKey(0), dayKey(2)]),
+  }});
 
   // ——— Feed ———
   const now = Date.now();

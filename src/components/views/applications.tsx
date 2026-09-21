@@ -30,6 +30,7 @@ export function ApplicationsView() {
   const [unis, setUnis] = useState<any[]>([]);
   const [tab, setTab] = useState("kanban");
   const [dragId, setDragId] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
 
   const load = () => {
     Promise.all([
@@ -90,12 +91,13 @@ export function ApplicationsView() {
               const items = apps.filter((a) => a.status === col.id);
               return (
                 <div key={col.id}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => { if (dragId) { move(dragId, col.id); setDragId(null); } }}
-                  className="rounded-xl bg-secondary/40 border hairline p-3 min-h-[180px]">
+                  onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
+                  onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver((c) => (c === col.id ? null : c)); }}
+                  onDrop={() => { if (dragId) { move(dragId, col.id); setDragId(null); } setDragOver(null); }}
+                  className={`rounded-xl border p-3 min-h-[180px] transition-colors ${dragOver === col.id && dragId ? "border-primary bg-primary/10 border-dashed" : "bg-secondary/40 hairline"}`}>
                   <div className="flex items-baseline justify-between mb-1">
                     <h3 className="text-[13px] font-semibold uppercase tracking-wider">{col.label}</h3>
-                    <span className="text-xs text-muted-foreground">{items.length}</span>
+                    <span className={`text-xs tabular-nums ${dragOver === col.id && dragId ? "text-primary font-semibold" : "text-muted-foreground"}`}>{items.length}</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mb-3">{col.hint}</p>
                   <div className="space-y-2.5">

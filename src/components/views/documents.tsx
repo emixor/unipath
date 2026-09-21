@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtDate } from "@/lib/api";
+import { diffWords, diffStats, type DiffOp } from "@/lib/diff";
 import { PageBanner, EmptyState, SkeletonList } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,7 @@ export function DocumentsView() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<DocVersion[] | null>(null);
   const [restoring, setRestoring] = useState<number | null>(null);
+  const [comparing, setComparing] = useState<number | null>(null);
   const [recovered, setRecovered] = useState<{ content: string; minutes: number } | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -66,7 +68,7 @@ export function DocumentsView() {
   }, []);
 
   const loadHistory = (doc: Doc) => {
-    setVersions(null); setHistoryOpen(true);
+    setVersions(null); setHistoryOpen(true); setComparing(null);
     api<{ versions: DocVersion[] }>(`/api/documents?id=${doc.id}`).then((r) => setVersions(r.versions));
   };
   const restore = async (idx: number) => {
@@ -207,17 +209,50 @@ export function DocumentsView() {
                   ) : versions.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No earlier versions yet — every save or autosave change will be archived here.</p>
                   ) : (
+                    <>
                     <ol className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                      {[...versions].reverse().map((v, i) => (
+                      {[...versions].reverse().map((v, i) => {
+                        const idx = versions.length - 1 - i;
+                        return (
                         <li key={i} className="flex items-center gap-3 rounded-lg border hairline bg-card px-3 py-2 text-xs">
-                          <span className="font-mono text-[10px] text-muted-foreground w-10 shrink-0">v{versions.length - i}</span>
+                          <span className="font-mono text-[10px] text-muted-foreground w-10 shrink-0">v{idx + 1}</span>
                           <span className="flex-1 min-w-0 truncate text-muted-foreground">{v.words} words · saved {ago(v.savedAt)}</span>
-                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={restoring !== null} onClick={() => restore(versions.length - 1 - i)}>
-                            <RotateCcw size={11} className="mr-1" /> {restoring === versions.length - 1 - i ? "Restoring…" : "Restore"}
+                          <Button size="sm" variant={comparing === idx ? "secondary" : "ghost"} className="h-6 px-2 text-[11px]" onClick={() => setComparing(comparing === idx ? null : idx)}>
+                            {comparing === idx ? "Close diff" : "Compare"}
+                          </Button>
+                          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={restoring !== null} onClick={() => restore(idx)}>
+                            <RotateCcw size={11} className="mr-1" /> {restoring === idx ? "Restoring…" : "Restore"}
                           </Button>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ol>
+                    {comparing !== null && versions[comparing] && (
+                      <div className="mt-2.5 rounded-lg border hairline bg-card p-3.5 animate-rise" aria-label="Version comparison">
+                        {(() => {
+                          const ops: DiffOp[] = diffWords(versions[comparing].content, content);
+                          const stats = diffStats(ops);
+                          return (
+                            <>
+                              <div className="flex items-center gap-2 mb-2 text-[11px]">
+                                <span className="font-semibold">v{comparing + 1} → current</span>
+                                <span className="text-primary">+{stats.added} words</span>
+                                <span className="text-destructive">−{stats.removed} words</span>
+                                <span className="text-muted-foreground ml-auto">word-level · computed on your device</span>
+                              </div>
+                              <div className="max-h-48 overflow-y-auto rounded-md bg-secondary/30 p-3 text-[12.5px] leading-[1.75] whitespace-pre-wrap font-serif">
+                                {ops.map((op, k) => op.type === "same"
+                                  ? <span key={k}>{op.text}</span>
+                                  : op.type === "add"
+                                    ? <span key={k} className="bg-primary/15 text-primary rounded-sm">{op.text}</span>
+                                    : <span key={k} className="bg-destructive/10 text-destructive line-through rounded-sm">{op.text}</span>)}
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
               )}

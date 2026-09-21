@@ -6,14 +6,51 @@ import { api } from "@/lib/api";
 import { PageBanner, EmptyState, HueAvatar, SkeletonList } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart } from "lucide-react";
+import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart, Handshake, BellRing, X, CircleDashed } from "lucide-react";
 
 type Person = {
   id: string; name: string; role: string; avatarHue: number; bio: string; country: string;
   city: string; field: string; verified: string; mentor: boolean; followerCount: number;
   following: boolean; similar: string[]; targetCountries: string[]; stage?: string;
 };
+
+type Pact = {
+  id: string; goal: string; active: boolean; weekStart: string; days: string[];
+  other: { id: string; name: string; avatarHue: number; verified: string; country: string };
+  role: "initiator" | "partner";
+  myCheckIns: string[]; theirCheckIns: string[];
+  checkedInToday: boolean;
+};
+
+const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
+
+function WeekDots({ days, filled, label, hue }: { days: string[]; filled: string[]; label: string; hue?: number }) {
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-[10.5px] text-muted-foreground w-12 shrink-0 truncate">{label}</span>
+      <div className="flex gap-1.5" aria-label={`${label}: ${filled.length} of 7 days`}>
+        {days.map((d, i) => {
+          const on = filled.includes(d);
+          const isToday = d === today;
+          return (
+            <span key={d} aria-hidden="true"
+              title={`${DAY_LETTERS[i]} · ${d}`}
+              className={`w-4 h-4 rounded-full border inline-flex items-center justify-center text-[8px] font-semibold transition-colors
+                ${on ? "bg-primary border-primary text-primary-foreground" : "hairline bg-secondary/40 text-muted-foreground/50"}
+                ${isToday && !on ? "ring-2 ring-accent/50 border-accent/60" : ""}`}>
+              {on ? "✓" : DAY_LETTERS[i]}
+            </span>
+          );
+        })}
+      </div>
+      <span className="text-[10.5px] text-muted-foreground tabular-nums ml-auto">{filled.length}/7</span>
+    </div>
+  );
+}
 
 export function PeopleView() {
   const { user, go, toast } = useApp();
@@ -23,7 +60,14 @@ export function PeopleView() {
   const [debounced, setDebounced] = useState("");
   const [country, setCountry] = useState("");
   const [mentorsOnly, setMentorsOnly] = useState(false);
-  const [tab, setTab] = useState<"similar" | "mentors">("similar");
+  const [tab, setTab] = useState<"similar" | "mentors" | "pacts">("similar");
+
+  // pacts state
+  const [pacts, setPacts] = useState<Pact[] | null>(null);
+  const [busyPact, setBusyPact] = useState<string | null>(null);
+  const [pactOpen, setPactOpen] = useState<Person | null>(null);
+  const [pactGoal, setPactGoal] = useState("");
+  const [pactSaving, setPactSaving] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 250); return () => clearTimeout(t); }, [q]);
 
@@ -36,6 +80,9 @@ export function PeopleView() {
   };
   useEffect(load, [debounced, country, mentorsOnly]);
 
+  const loadPacts = () => api<{ pacts: Pact[] }>("/api/pacts").then((r) => setPacts(r.pacts));
+  useEffect(() => { if (tab === "pacts") loadPacts(); }, [tab]);
+
   const follow = async (p: Person) => {
     setPeople((ps) => ps?.map((x) => (x.id === p.id ? { ...x, following: !x.following, followerCount: x.followerCount + (x.following ? -1 : 1) } : x)) ?? null);
     const r = await api<{ following: boolean; mutual: boolean }>("/api/people", { method: "POST", body: { userId: p.id } });
@@ -43,6 +90,32 @@ export function PeopleView() {
   };
 
   const message = async (p: Person) => { go("messages", { with: p.id }); };
+
+  const proposePact = async () => {
+    if (!pactOpen || !pactGoal.trim()) return;
+    setPactSaving(true);
+    try {
+      await api("/api/pacts", { method: "POST", body: { partnerId: pactOpen.id, goal: pactGoal } });
+      toast({ title: `Pact proposed to ${pactOpen.name}`, body: "They'll see it in notifications. Check in daily, gently.", variant: "success" });
+      setPactOpen(null); setPactGoal(""); setTab("pacts");
+    } catch (e: any) {
+      toast({ title: "Could not propose pact", body: e.message, variant: "error" });
+    } finally { setPactSaving(false); }
+  };
+
+  const pactAction = async (p: Pact, action: "checkin" | "nudge" | "close") => {
+    setBusyPact(p.id + action);
+    try {
+      const r = await api<{ pact?: Pact }>("/api/pacts", { method: "PATCH", body: { id: p.id, action } });
+      if (r.pact) setPacts((ps) => ps?.map((x) => (x.id === p.id ? r.pact! : x)) ?? null);
+      if (action === "checkin") toast({ title: "Checked in", body: "Your partner can see today's dot.", variant: "success" });
+      if (action === "nudge") toast({ title: `Nudged ${p.other.name}`, body: "One per day — the gentle rule.", variant: "success" });
+      if (action === "close") toast({ title: "Pact closed", body: "You can start a new one anytime." });
+    } catch (e: any) {
+      toast({ title: action === "checkin" ? "Already checked in" : "Hmm", body: e.message, variant: "default" });
+      if (action === "checkin") loadPacts();
+    } finally { setBusyPact(null); }
+  };
 
   return (
     <div className="py-8 animate-fadein">
@@ -61,10 +134,58 @@ export function PeopleView() {
         <div className="inline-flex rounded-lg border hairline overflow-hidden h-10">
           <button onClick={() => { setTab("similar"); setMentorsOnly(false); }} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${tab === "similar" && !mentorsOnly ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><Compass size={14} /> Similar journey</button>
           <button onClick={() => { setTab("mentors"); setMentorsOnly(true); }} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${mentorsOnly ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><HandHeart size={14} /> Mentors</button>
+          <button onClick={() => setTab("pacts")} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${tab === "pacts" ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><Handshake size={14} /> Study pacts</button>
         </div>
       </div>
 
-      {people === null ? <SkeletonList rows={6} /> :
+      {tab === "pacts" ? (
+        /* ————— Study pacts ————— */
+        pacts === null ? <SkeletonList rows={3} /> :
+        pacts.length === 0 ? (
+          <EmptyState icon={Handshake} title="No pacts yet"
+            body="A study pact is a weekly goal shared with one person — you both check in daily, see each other's dots, and nudge (gently, once a day). Find someone on the Similar journey tab and propose one."
+            action={<Button onClick={() => setTab("similar")}><Users size={14} className="mr-1.5" /> Find a pact partner</Button>} />
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {pacts.map((p) => (
+              <article key={p.id} className={`rounded-xl border p-5 bg-card transition-shadow hover:card-shadow ${p.active ? "border-primary/30" : "hairline opacity-75"}`}>
+                <div className="flex items-start gap-3 mb-4">
+                  <HueAvatar name={p.other.name} hue={p.other.avatarHue} size={40} verified={p.other.verified} />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display font-semibold leading-snug">{p.goal}</h3>
+                    <div className="text-[11px] text-muted-foreground mt-0.5">
+                      with {p.other.name}{p.other.country && ` · ${p.other.country}`} · you {p.role === "initiator" ? "proposed" : "joined"}
+                    </div>
+                  </div>
+                  <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full shrink-0 ${p.active ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground"}`}>
+                    {p.active ? "active" : "closed"}
+                  </span>
+                </div>
+                <div className="space-y-1.5 rounded-lg border hairline bg-secondary/25 p-3">
+                  <WeekDots days={p.days} filled={p.myCheckIns} label="You" />
+                  <WeekDots days={p.days} filled={p.theirCheckIns} label={p.other.name.split(" ")[0]} />
+                </div>
+                {p.active && (
+                  <div className="flex items-center gap-2 mt-4">
+                    <Button size="sm" className="flex-1" disabled={p.checkedInToday || busyPact === p.id + "checkin"}
+                      onClick={() => pactAction(p, "checkin")}>
+                      {p.checkedInToday ? <><Check size={13} className="mr-1" /> Checked in today</> : <><CircleDashed size={13} className="mr-1" /> Check in today</>}
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={busyPact !== null} onClick={() => pactAction(p, "nudge")} aria-label={`Gently nudge ${p.other.name}`}>
+                      <BellRing size={13} className="mr-1" /> Nudge
+                    </Button>
+                    <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busyPact !== null} onClick={() => pactAction(p, "close")} aria-label="Close pact">
+                      <X size={13} />
+                    </Button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )
+      ) : (
+        /* ————— People grid ————— */
+        people === null ? <SkeletonList rows={6} /> :
         people.length === 0 ? (
           <EmptyState icon={Users} title="No one matches yet" body="Try fewer filters — or invite a friend; the journey is better together." />
         ) : (
@@ -92,12 +213,46 @@ export function PeopleView() {
                     {p.following ? <><Check size={13} className="mr-1" /> Following</> : <><UserPlus size={13} className="mr-1" /> Follow</>}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => message(p)} className="h-8 text-xs flex-1"><MessageCircle size={13} className="mr-1" /> Message</Button>
+                  {p.id !== user?.id && (
+                    <Button size="sm" variant="ghost" onClick={() => { setPactOpen(p); setPactGoal(""); }} className="h-8 text-xs px-2" aria-label={`Propose a study pact with ${p.name}`}>
+                      <Handshake size={14} className="text-primary" />
+                    </Button>
+                  )}
                   <span className="text-[11px] text-muted-foreground ml-auto">{p.followerCount}</span>
                 </div>
               </article>
             ))}
           </div>
-        )}
+        )
+      )}
+
+      {/* propose-pact dialog */}
+      {pactOpen && (
+        <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4" role="dialog" aria-modal="true" aria-label="Propose a study pact" onClick={() => setPactOpen(null)}>
+          <div className="bg-card rounded-xl border hairline p-6 w-full max-w-md space-y-4 card-shadow animate-rise" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start gap-3">
+              <HueAvatar name={pactOpen.name} hue={pactOpen.avatarHue} size={42} verified={pactOpen.verified} />
+              <div>
+                <h3 className="font-display text-lg font-semibold leading-tight">Study pact with {pactOpen.name}</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">One shared weekly goal. Daily check-ins, visible dots, gentle nudges — no leaderboards, no shame.</p>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pact-goal">This week's pact goal</Label>
+              <Textarea id="pact-goal" value={pactGoal} onChange={(e) => setPactGoal(e.target.value)} autoFocus
+                placeholder="e.g. 45 focused minutes of essay work every day"
+                className="min-h-[72px]" />
+              <p className="text-[11px] text-muted-foreground">Make it small enough to be honest about. You can renew or change it weekly.</p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" size="sm" onClick={() => setPactOpen(null)}>Cancel</Button>
+              <Button size="sm" onClick={proposePact} disabled={pactSaving || !pactGoal.trim()}>
+                {pactSaving ? "Proposing…" : "Propose pact"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

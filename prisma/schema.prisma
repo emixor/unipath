@@ -64,6 +64,8 @@ model User {
   following      Follow[] @relation("follower")
   events         Event[]
   offers         Offer[]
+  pactsInitiated StudyPact[] @relation("pactsInitiated")
+  pactsJoined    StudyPact[] @relation("pactsJoined")
 }
 
 model Session {
@@ -196,6 +198,22 @@ model Offer {
   notes          String    @default("")
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+}
+
+// Accountability partner agreement — weekly goal, daily check-ins, gentle nudges.
+model StudyPact {
+  id                String    @id @default(cuid())
+  goal              String
+  initiatorId       String
+  initiator         User      @relation("pactsInitiated", fields: [initiatorId], references: [id], onDelete: Cascade)
+  partnerId         String
+  partner           User      @relation("pactsJoined", fields: [partnerId], references: [id], onDelete: Cascade)
+  weekStart         DateTime  @default(now()) // Monday of the current pact week
+  checkInsInitiator String    @default("[]") // JSON ["2026-09-22", …]
+  checkInsPartner   String    @default("[]")
+  active            Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Recommender {

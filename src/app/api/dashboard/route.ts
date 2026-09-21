@@ -5,11 +5,15 @@ import { parse, serializeUser } from "@/lib/server-utils";
 
 export const runtime = "nodejs";
 
+const parseJsonArr = (raw: string | null | undefined): string[] => {
+  try { const a = JSON.parse(raw || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+};
+
 export async function GET(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
 
-  const [applications, tasks, badges, roadmap, portfolioCount, docsCount, events, storiesCount, connections, pendingOffers] = await Promise.all([
+  const [applications, tasks, badges, roadmap, portfolioCount, docsCount, events, storiesCount, connections, pendingOffers, activePact] = await Promise.all([
     db.application.findMany({ where: { userId: me.id }, include: { university: { select: { name: true, country: true, city: true, slug: true } } }, orderBy: { deadline: "asc" } }),
     db.task.findMany({ where: { userId: me.id }, orderBy: [{ done: "asc" }, { due: "asc" }] }),
     db.badge.findMany({ where: { userId: me.id }, orderBy: { earnedAt: "desc" } }),
@@ -20,6 +24,13 @@ export async function GET(req: NextRequest) {
     db.post.count({ where: { isStory: true } }),
     db.follow.count({ where: { followerId: me.id } }),
     db.offer.findMany({ where: { userId: me.id, decision: "pending" }, include: { university: { select: { name: true } } }, orderBy: { decideBy: "asc" }, take: 1 }),
+    db.studyPact.findFirst({
+      where: { active: true, OR: [{ initiatorId: me.id }, { partnerId: me.id }] },
+      include: {
+        initiator: { select: { id: true, name: true, avatarHue: true, verified: true } },
+        partner: { select: { id: true, name: true, avatarHue: true, verified: true } },
+      },
+    }),
   ]);
 
   const withDeadlines = applications.filter((a) => a.deadline);
@@ -54,6 +65,21 @@ export async function GET(req: NextRequest) {
     urgent,
     deadlineAlert: next14.length >= 3 ? { count: next14.length, window: 14, order: next14.map((a) => ({ name: a.university.name, deadline: a.deadline!.toISOString() })) } : null,
     offerNudge: pendingOffers.length ? { university: pendingOffers[0].university.name, decideBy: pendingOffers[0].decideBy?.toISOString() ?? null } : null,
+    pact: activePact ? (() => {
+      const iAmInitiator = activePact.initiatorId === me.id;
+      const other = iAmInitiator ? activePact.partner : activePact.initiator;
+      const mine = parseJsonArr(iAmInitiator ? activePact.checkInsInitiator : activePact.checkInsPartner);
+      const theirs = parseJsonArr(iAmInitiator ? activePact.checkInsPartner : activePact.checkInsInitiator);
+      const monday = (() => { const m = new Date(); const dow = (m.getDay() + 6) % 7; m.setDate(m.getDate() - dow); m.setHours(0, 0, 0, 0); return m; })();
+      const days: string[] = [];
+      for (let i = 0; i < 7; i++) { const d = new Date(monday); d.setDate(d.getDate() + i); days.push(d.toISOString().slice(0, 10)); }
+      return {
+        id: activePact.id, goal: activePact.goal, days,
+        other: { id: other.id, name: other.name, avatarHue: other.avatarHue },
+        checkedInToday: mine.includes(new Date().toISOString().slice(0, 10)),
+        myCheckIns: mine, theirCheckIns: theirs,
+      };
+    })() : null,
     tasks: { open: openTasks.slice(0, 6).map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString() ?? null, done: t.done, estimateMins: t.estimateMins })), overdue: overdue.length, today: todayTasks.length, totalOpen: openTasks.length },
     roadmap: roadmap ? { title: roadmap.title, quarters: parse<any[]>(roadmap.quarters, []), targetDate: roadmap.targetDate, goal: roadmap.goal } : null,
     events: events.map((e) => ({ id: e.id, title: e.title, startAt: e.startAt, kind: e.kind, mode: e.mode, hue: 0, host: e.host, joined: e.rsvps.length > 0 })),
