@@ -16,6 +16,8 @@ export const BADGES: Record<string, { label: string; description: string }> = {
   "portfolio-ready": { label: "Case Bound", description: "Built a portfolio with 3+ documented entries." },
   "deadline-hero": { label: "Deadline Hero", description: "Cleared every task that was due this week." },
   "pact-keeper": { label: "Pact Keeper", description: "Checked in all 7 days of a study pact week. Your partner saw every dot." },
+  "self-aware": { label: "Honest Compass", description: "Logged 5 pace check-ins in the Wellbeing hub. You're mapping your own rhythm now." },
+  "steady-rhythm": { label: "Fourteen Nights", description: "14 days of wellbeing check-ins — a real record of your own pace, dips included." },
 };
 
 export const BADGE_CODES = Object.keys(BADGES);

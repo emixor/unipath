@@ -13,7 +13,8 @@ import { cn } from "@/lib/utils";
 import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
-  Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake,
+  Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
+  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle,
 } from "lucide-react";
 
 const NAV: { section: string; items: { view: string; label: string; icon: any }[] }[] = [
@@ -25,6 +26,7 @@ const NAV: { section: string; items: { view: string; label: string; icon: any }[
     { view: "counselor", label: "AI Counselor", icon: Sparkles },
     { view: "documents", label: "Document Vault", icon: FileLock2 },
     { view: "portfolio", label: "Portfolio", icon: Briefcase },
+    { view: "wellbeing", label: "Wellbeing", icon: HeartPulse },
   ]},
   { section: "Atlas", items: [
     { view: "atlas", label: "Universities", icon: Globe2 },
@@ -228,7 +230,17 @@ function NotificationsDrawer() {
     toast({ title: "All caught up" });
   };
 
-  const icons: Record<string, any> = { like: "❤", comment: "💬", follow: "🤝", message: "✉", deadline: "⏳", badge: "🏅", event: "📅", system: "•" };
+  const icons: Record<string, { icon: any; tint: string }> = {
+    like: { icon: Heart, tint: "text-accent" },
+    comment: { icon: MessageSquare, tint: "text-primary" },
+    follow: { icon: UserPlus, tint: "text-primary" },
+    message: { icon: Mail, tint: "text-primary" },
+    deadline: { icon: Hourglass, tint: "text-accent" },
+    badge: { icon: Award, tint: "text-accent" },
+    event: { icon: CalendarDays, tint: "text-primary" },
+    pact: { icon: Handshake, tint: "text-primary" },
+    system: { icon: Sparkle, tint: "text-muted-foreground" },
+  };
 
   return (
     <Sheet open={notifOpen} onOpenChange={setNotifOpen}>
@@ -247,20 +259,26 @@ function NotificationsDrawer() {
                 <Bell size={22} className="mx-auto mb-3 opacity-40" />
                 Quiet for now. Deadlines, replies and badges will land here.
               </div>
-            ) : items.map((n) => (
-              <button key={n.id} onClick={() => openRef(n.ref)}
-                className={`w-full text-left rounded-lg border hairline p-3 hover:bg-secondary/50 transition-colors ${n.read ? "opacity-65" : "bg-card"}`}>
-                <div className="flex items-start gap-2.5">
-                  <span className="text-sm mt-0.5" aria-hidden="true">{icons[n.kind] ?? "•"}</span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-medium leading-snug">{n.title}</div>
-                    {n.body && <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed line-clamp-2">{n.body}</div>}
-                    <div className="text-[10px] text-muted-foreground mt-1">{new Date(n.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+            ) : items.map((n) => {
+              const ic = icons[n.kind] ?? icons.system;
+              const IconCmp = ic.icon;
+              return (
+                <button key={n.id} onClick={() => openRef(n.ref)}
+                  className={`w-full text-left rounded-lg border hairline p-3 hover:bg-secondary/50 transition-colors ${n.read ? "opacity-65" : "bg-card"}`}>
+                  <div className="flex items-start gap-2.5">
+                    <span className={cn("w-7 h-7 rounded-full bg-secondary/70 grid place-items-center shrink-0 mt-0.5", ic.tint)} aria-hidden="true">
+                      <IconCmp size={13} strokeWidth={1.7} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium leading-snug">{n.title}</div>
+                      {n.body && <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed line-clamp-2">{n.body}</div>}
+                      <div className="text-[10px] text-muted-foreground mt-1">{new Date(n.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+                    </div>
+                    {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" aria-label="unread" />}
                   </div>
-                  {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" aria-label="unread" />}
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
         </div>
       </SheetContent>
     </Sheet>

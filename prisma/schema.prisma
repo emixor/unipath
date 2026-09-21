@@ -66,6 +66,7 @@ model User {
   offers         Offer[]
   pactsInitiated StudyPact[] @relation("pactsInitiated")
   pactsJoined    StudyPact[] @relation("pactsJoined")
+  checkIns       WellbeingCheckIn[]
 }
 
 model Session {
@@ -214,6 +215,23 @@ model StudyPact {
   active            Boolean   @default(true)
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+// Wellbeing hub — a daily 20-second pace check-in. Mood / energy / load on 1–5
+// scales plus an optional note. One row per user per day (upserted).
+// Insights are computed honestly from these signals + real workload counts.
+model WellbeingCheckIn {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day       String   // YYYY-MM-DD
+  mood      Int      // 1 = heavy … 5 = bright
+  energy    Int      // 1 = drained … 5 = charged
+  load      Int      // 1 = quiet … 5 = buried
+  note      String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([userId, day])
 }
 
 model Recommender {

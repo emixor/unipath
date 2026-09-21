@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
 
-  const [applications, tasks, badges, roadmap, portfolioCount, docsCount, events, storiesCount, connections, pendingOffers, activePact] = await Promise.all([
+  const [applications, tasks, badges, roadmap, portfolioCount, docsCount, events, storiesCount, connections, pendingOffers, activePact, recentCheckIns] = await Promise.all([
     db.application.findMany({ where: { userId: me.id }, include: { university: { select: { name: true, country: true, city: true, slug: true } } }, orderBy: { deadline: "asc" } }),
     db.task.findMany({ where: { userId: me.id }, orderBy: [{ done: "asc" }, { due: "asc" }] }),
     db.badge.findMany({ where: { userId: me.id }, orderBy: { earnedAt: "desc" } }),
@@ -31,7 +31,17 @@ export async function GET(req: NextRequest) {
         partner: { select: { id: true, name: true, avatarHue: true, verified: true } },
       },
     }),
+    db.wellbeingCheckIn.findMany({ where: { userId: me.id }, orderBy: { day: "desc" }, take: 4 }),
   ]);
+
+  // Wellbeing strip: today's state + gentle re-anchor prompt if drifted.
+  const dayKey = (d = new Date()) => { const t = new Date(d); t.setHours(12, 0, 0, 0); return t.toISOString().slice(0, 10); };
+  const todayEntry = recentCheckIns.find((c) => c.day === dayKey()) ?? null;
+  let wellbeingNudge: { days: number } | null = null;
+  if (!todayEntry && recentCheckIns.length) {
+    const gap = Math.round((new Date(dayKey()).getTime() - new Date(recentCheckIns[0].day + "T12:00:00Z").getTime()) / 86400000);
+    if (gap >= 3) wellbeingNudge = { days: gap };
+  }
 
   const withDeadlines = applications.filter((a) => a.deadline);
   const next14 = withDeadlines.filter((a) => {
@@ -89,5 +99,10 @@ export async function GET(req: NextRequest) {
       author: p.anonymous ? { id: "anon", name: "Anonymous", avatarHue: 120, verified: "none", role: "student", country: "" } : p.author,
     })),
     activity: await db.dailyActivity.findMany({ where: { userId: me.id }, orderBy: { day: "asc" } }),
+    wellbeing: {
+      today: todayEntry ? { mood: todayEntry.mood, energy: todayEntry.energy, load: todayEntry.load, note: todayEntry.note } : null,
+      last4: recentCheckIns.map((c) => ({ day: c.day, mood: c.mood, energy: c.energy, load: c.load })),
+      nudge: wellbeingNudge,
+    },
   });
 }

@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
     data: { goal: b.goal.trim().slice(0, 140), initiatorId: user.id, partnerId: b.partnerId, weekStart: mondayOf() },
     include: POPULATED,
   });
-  await notify(b.partnerId, "pact", `${me.name} proposed a study pact`, `"${pact.goal}" — check in daily, gently.`, "/people");
+  await notify(b.partnerId, "pact", `${user.name} proposed a study pact`, `"${pact.goal}" — check in daily, gently.`, "/people");
   return Response.json({ pact: serialize(pact, user.id) }, { status: 201 });
 }
 

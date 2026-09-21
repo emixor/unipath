@@ -141,6 +141,7 @@ async function main() {
   await db.post.deleteMany(); await db.portfolioEntry.deleteMany(); await db.aiSession.deleteMany();
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.vaultDoc.deleteMany();
   await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
+  await db.wellbeingCheckIn.deleteMany();
   await db.scholarship.deleteMany();
   await db.university.deleteMany(); await db.wikiArticle.deleteMany(); await db.dailyActivity.deleteMany();
   await db.session.deleteMany(); await db.user.deleteMany();
@@ -489,10 +490,31 @@ NOTES
   for (let i = 0; i < 6; i++) {
     await db.dailyActivity.create({ data: { userId: amara.id, day: new Date(now - i * day).toISOString().slice(0, 10), points: 2 + (i % 3) } });
   }
+
+  // Wellbeing hub — ten days of honest pace check-ins for Amara (incl. today).
+  // Values tell a believable story: a heavy patch (4–5d ago), recovery, then a
+  // brighter few days — so the insight engine has something true to say.
+  const wbDay = (offset: number) => { const d = new Date(now0 - offset * day); d.setHours(12, 0, 0, 0); return d.toISOString().slice(0, 10); };
+  const checkIns = [
+    { off: 0, mood: 4, energy: 3, load: 4, note: "Deadline triage finally on paper — one thing at a time. Agreed." },
+    { off: 1, mood: 4, energy: 4, load: 3, note: "Voice pass with Fatima booked for Sunday. The essay is starting to sound like me." },
+    { off: 2, mood: 3, energy: 3, load: 4, note: "WAEC portal queue ate my afternoon. Tomorrow: MAT registration first thing." },
+    { off: 3, mood: 3, energy: 2, load: 5, note: "Everything due at once. Walked at sunset instead of doomscrolling — better." },
+    { off: 4, mood: 2, energy: 2, load: 5, note: "" },
+    { off: 5, mood: 3, energy: 3, load: 4, note: "Asked for help — Mrs. Nwosu moved my rec letter draft date. World did not end." },
+    { off: 6, mood: 4, energy: 4, load: 3, note: "" },
+    { off: 7, mood: 4, energy: 5, load: 3, note: "Robotics clip from nationals made the school group rounds. Small battery recharge." },
+    { off: 8, mood: 3, energy: 3, load: 3, note: "" },
+    { off: 9, mood: 3, energy: 4, load: 2, note: "Rest day on purpose. Read two chapters, touched no portal." },
+  ];
+  for (const c of checkIns) {
+    await db.wellbeingCheckIn.create({ data: { userId: amara.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: c.note } });
+  }
   await db.badge.create({ data: { userId: amara.id, code: "onboarded", earnedAt: new Date(now - 20 * day) } });
   await db.badge.create({ data: { userId: amara.id, code: "first-application", earnedAt: new Date(now - 9 * day) } });
   await db.badge.create({ data: { userId: amara.id, code: "streak-7", earnedAt: new Date(now - day) } });
   await db.badge.create({ data: { userId: amara.id, code: "story-shared", earnedAt: new Date(now - 5 * day) } });
+  await db.badge.create({ data: { userId: amara.id, code: "self-aware", earnedAt: new Date(now - 4 * day) } });
   await db.notification.createMany({ data: [
     { userId: amara.id, kind: "like", title: "Fatima Al-Rashid liked your post", body: "Batch your essays by skeleton…", ref: "community" },
     { userId: amara.id, kind: "deadline", title: "2 deadlines within 14 days", body: "Georgia Tech (Jan 6) and Waterloo AIF follow-up (Feb 1)", ref: "applications" },

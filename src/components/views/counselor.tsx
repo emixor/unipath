@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Sparkles, Microscope, Gauge, PenTool, Mic2, Target, Route, Info, Bot, Cpu } from "lucide-react";
+import { Sparkles, Microscope, Gauge, PenTool, Mic2, Target, Route, Info, Bot, Cpu, FileLock2 } from "lucide-react";
 import type { University } from "@/lib/types";
 
 type AiResult = any;
@@ -187,16 +187,39 @@ function EstimateTool({ unis }: { unis: University[] }) {
   );
 }
 
+type VaultDocLite = { id: string; name: string; kind: string; content: string; words?: number };
+
 function EssayTool() {
   const { toast } = useApp();
   const [text, setText] = useState("");
   const [result, setResult] = useState<AiResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [docs, setDocs] = useState<VaultDocLite[] | null>(null);
+  const [docId, setDocId] = useState("none");
+  const [loadedText, setLoadedText] = useState<string | null>(null);
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+
+  useEffect(() => {
+    api<{ docs: VaultDocLite[] }>("/api/documents")
+      .then((r) => setDocs(r.docs.filter((d) => (d.content ?? "").trim().length >= 120)))
+      .catch(() => setDocs([]));
+  }, []);
+
+  const loadDoc = (id: string) => {
+    setDocId(id);
+    if (id === "none") { setLoadedText(null); return; }
+    const doc = docs?.find((d) => d.id === id);
+    if (doc) {
+      setText(doc.content);
+      setLoadedText(doc.content);
+      toast({ title: `Loaded "${doc.name}" from your vault`, body: "The stored version is what the coach will read." });
+    }
+  };
 
   const run = async () => {
     setBusy(true); setResult(null);
-    try { setResult(await api("/api/ai", { method: "POST", body: { action: "essay", text } })); }
+    const fromVault = docId !== "none" && loadedText !== null && text === loadedText;
+    try { setResult(await api("/api/ai", { method: "POST", body: { action: "essay", text, ...(fromVault ? { docId } : {}) } })); }
     catch (e: any) { toast({ title: e.message, variant: "error" }); }
     finally { setBusy(false); }
   };
@@ -204,12 +227,28 @@ function EssayTool() {
   return (
     <div className="grid lg:grid-cols-2 gap-6 max-w-5xl">
       <div className="rounded-xl border hairline bg-card overflow-hidden flex flex-col">
-        <div className="px-4 py-3 border-b hairline flex items-center justify-between">
+        <div className="px-4 py-3 border-b hairline flex items-center justify-between gap-3">
           <h3 className="font-display font-semibold">Your draft</h3>
           <span className="text-[11px] text-muted-foreground">{words} words {words > 0 && words < 250 ? "· most prompts want 250–650" : ""}</span>
         </div>
+        {docs && docs.length > 0 && (
+          <div className="px-4 pt-3 pb-1 flex flex-wrap items-center gap-2">
+            <Select value={docId} onValueChange={loadDoc}>
+              <SelectTrigger className="h-8 w-[260px] text-[12.5px]"><SelectValue placeholder="Load from your vault…" /></SelectTrigger>
+              <SelectContent className="max-h-56">
+                <SelectItem value="none">Paste text manually</SelectItem>
+                {docs.map((d) => <SelectItem key={d.id} value={d.id}>{d.name} <span className="text-muted-foreground">· {d.kind}</span></SelectItem>)}
+              </SelectContent>
+            </Select>
+            {docId !== "none" && (
+              <span className={`text-[11px] px-2 py-1 rounded-full ${text === loadedText ? "bg-primary/10 text-primary" : "bg-accent/10 text-accent"}`}>
+                {text === loadedText ? "reading the stored version from your vault" : "edited — the pasted copy will be analyzed"}
+              </span>
+            )}
+          </div>
+        )}
         <Textarea value={text} onChange={(e) => setText(e.target.value)} className="border-0 rounded-none min-h-[360px] resize-y text-[14px] leading-[1.8] focus-visible:ring-0"
-          placeholder="Paste your essay draft here. The coach reads for hook, structure, specificity, voice and grammar — and will refuse to write it for you. That's the point." />
+          placeholder="Paste your essay draft here — or load one straight from your vault above. The coach reads for hook, structure, specificity, voice and grammar, and will refuse to write it for you. That's the point." />
         <div className="px-4 py-3 border-t hairline flex items-center gap-2">
           <Button size="sm" onClick={run} disabled={busy || text.trim().length < 120}><PenTool size={13} className="mr-1.5" />{busy ? "Reading…" : "Get rubric feedback"}</Button>
           <span className="text-[11px] text-muted-foreground">{text.trim().length < 120 ? "120+ characters needed" : "feedback only — never a rewrite"}</span>
@@ -224,6 +263,11 @@ function EssayTool() {
                 <h4 className="font-display font-semibold">Rubric scores</h4>
                 <EngineTag engine={result.engine} />
               </div>
+              {result.sourceDoc && (
+                <div className="mb-3 -mt-1 text-[11px] text-muted-foreground inline-flex items-center gap-1.5">
+                  <FileLock2 size={11} className="text-primary" /> read straight from your vault: <span className="font-medium text-foreground">{result.sourceDoc}</span>
+                </div>
+              )}
               <div className="space-y-2.5">
                 {result.scores.map((s: any) => (
                   <div key={s.name} className="flex items-center gap-3 text-sm">
@@ -247,7 +291,11 @@ function EssayTool() {
               </ul>
               {result.narrative && <div className="mt-4 border-l-2 border-accent pl-4 font-display italic text-[15px] leading-relaxed">{result.narrative}</div>}
             </div>
-            <p className="text-[11px] text-muted-foreground px-1">{result.disclaimers}</p>
+            <p className="text-[11px] text-muted-foreground px-1">
+              {result.engine === "model"
+                ? "Narrative by the connected language model; scores by the rule-based rubric. The essay must remain yours — the coach only reads and points."
+                : result.disclaimers}
+            </p>
           </div>
         ) : (
           <div className="rounded-xl border hairline border-dashed p-8 text-center text-sm text-muted-foreground h-fit">

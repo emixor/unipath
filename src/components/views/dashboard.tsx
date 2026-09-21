@@ -6,7 +6,7 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users } from "lucide-react";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers } from "lucide-react";
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
@@ -19,6 +19,7 @@ type Dash = {
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
   feed: { id: string; content: string; createdAt: string; isStory: boolean; likeCount: number; commentCount: number; author: { id: string; name: string; avatarHue: number; verified: string; role: string; country: string }; anonymous: boolean }[];
   activity: { day: string; points: number }[];
+  wellbeing: { today: { mood: number; energy: number; load: number; note: string } | null; last4: { day: string; mood: number; energy: number; load: number }[]; nudge: { days: number } | null };
 };
 
 export function DashboardView() {
@@ -158,6 +159,51 @@ export function DashboardView() {
                   <span className="text-[11px] text-muted-foreground ml-auto inline-flex items-center gap-1"><Users size={11} /> managed in People → Study pacts</span>
                 </div>
               </div>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* ——— Wellbeing strip ——— */}
+      {(() => {
+        const wb = d.wellbeing;
+        if (!wb) return null;
+        const scaleWords = { mood: ["Heavy", "Low", "Okay", "Good", "Bright"], energy: ["Drained", "Low", "Steady", "Charged", "Wired"], load: ["Quiet", "Light", "Manageable", "Heavy", "Buried"] };
+        const rows: { key: "mood" | "energy" | "load"; label: string; icon: any }[] = [
+          { key: "mood", label: "Mood", icon: Sun }, { key: "energy", label: "Energy", icon: BatteryCharging }, { key: "load", label: "Load", icon: Layers },
+        ];
+        return (
+          <section className="rounded-xl border hairline bg-card p-5 animate-rise">
+            <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+              <HeartPulse size={20} className="text-accent mt-1 shrink-0" />
+              <div className="flex-1 min-w-[260px]">
+                {wb.today ? (
+                  <>
+                    <h2 className="font-display font-semibold text-lg">Checked in today — {scaleWords.mood[wb.today.mood - 1].toLowerCase()} mood, {scaleWords.energy[wb.today.energy - 1].toLowerCase()} energy</h2>
+                    {wb.today.note && <p className="text-[13px] text-muted-foreground mt-1 italic leading-relaxed">“{wb.today.note}”</p>}
+                    <div className="flex gap-4 mt-2.5">
+                      {rows.map((r) => (
+                        <span key={r.key} className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground" title={`${r.label}: ${wb.today![r.key]}/5`}>
+                          <r.icon size={11} /> {r.label}
+                          <span className="flex gap-0.5" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((v) => (
+                              <span key={v} className={`w-1.5 h-1.5 rounded-full ${v <= wb.today![r.key] ? "bg-primary" : "bg-secondary"}`} />
+                            ))}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="font-display font-semibold text-lg">{wb.nudge ? `${wb.nudge.days} days since your last check-in` : "How is today treating you?"}</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Twenty seconds in the Wellbeing hub: mood, energy, load. No streak pressure — just an honest map of your own pace.</p>
+                  </>
+                )}
+              </div>
+              <Button size="sm" variant={wb.today ? "outline" : "default"} onClick={() => go("wellbeing")}>
+                {wb.today ? "Open Wellbeing hub" : "Check in"} <ArrowRight size={13} className="ml-1" />
+              </Button>
             </div>
           </section>
         );

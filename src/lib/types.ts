@@ -1,6 +1,6 @@
 export type View =
   | "dashboard" | "atlas" | "university" | "compare" | "shortlist" | "scholarships"
-  | "applications" | "documents" | "roadmap" | "counselor" | "portfolio" | "offers"
+  | "applications" | "documents" | "roadmap" | "counselor" | "portfolio" | "offers" | "wellbeing"
   | "community" | "stories" | "people" | "messages" | "events" | "wiki"
   | "tools" | "profile" | "settings";
 

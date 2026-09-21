@@ -47,7 +47,8 @@ Sign in with a demo account to explore instantly:
 | Decision Desk | Offers compared by labeled extremes (lowest 4-yr net, largest award), renewable-vs-one-time scholarship math, visa funds estimate, side-by-side table, decision countdowns |
 | Document vault | Autosave, offline draft mirror, restorable version history with word counts, encoded at rest, reusable across applications |
 | Roadmap | Quarterly visual plan, generated from your profile, fully editable and shareable |
-| AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write, mock interviews with per-university question banks, gap analysis with 90-day plans |
+| AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write (reads vault docs directly, server-side), mock interviews with per-university question banks, gap analysis with 90-day plans |
+| Wellbeing hub | 20-second daily pace check-in (mood/energy/load), 14-day rhythm strip, honest insights with "MEASURED" provenance, rest-first burnout guardrails, notes journal — a pacing tool, not a medical one |
 | Portfolio | Structured entries (Common App aligned), import from JSON/LinkedIn CSV/Europass XML, export to PDF/JSON/public link |
 | Community | Feed with chronological/engagement toggle, anonymous posting, threaded comments, bookmarks, structured success stories |
 | People | "Similar journey" matching on shared attributes only, verified mentors with slots, study pacts with daily check-in dots and once-a-day gentle nudges |

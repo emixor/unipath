@@ -75,15 +75,23 @@ export async function POST(req: NextRequest) {
 
   /* ——— Essay coach: rubric feedback, refuses to write ——— */
   if (action === "essay") {
-    const text = String(b.text ?? "");
+    const dec = (s: string) => { try { return Buffer.from(s, "base64").toString("utf8"); } catch { return s; } };
+    let text = String(b.text ?? "");
+    let sourceDoc: string | null = null;
+    // When the client references a vault doc (and sends the matching text), read
+    // the stored version server-side — what gets analyzed is exactly what's saved.
+    if (b.docId) {
+      const doc = await db.vaultDoc.findUnique({ where: { id: String(b.docId) } });
+      if (doc && doc.userId === user.id) { text = dec(doc.content); sourceDoc = doc.name; }
+    }
     if (text.trim().length < 120) return Response.json({ error: "Give the coach at least a few paragraphs (120+ characters) to read." }, { status: 400 });
     const h = essayRubric(text);
     const narrative = await tryLLM([
       { role: "assistant", content: "You are UniPath's essay coach. Analyze the student's draft. Structure: 1) one-sentence honest overall read, 2) 'What works' (2 bullets), 3) 'What to revise' (3 bullets, concrete, line-referencing). Rubric: hook, structure, specificity, voice, grammar. HARD RULE: never rewrite the essay, never write new paragraphs, never produce sentences the student could paste in. Only critique and point. Max 150 words." },
       { role: "user", content: text.slice(0, 6000) },
     ]);
-    const result = { ...h, narrative, engine: narrative ? "model" : "heuristic" };
-    await db.aiSession.create({ data: { userId: user.id, kind: "essay", title: `Essay feedback — ${text.slice(0, 40)}…`, input: JSON.stringify({ length: text.length }), output: JSON.stringify(result), engine: result.engine } });
+    const result = { ...h, narrative, sourceDoc, engine: narrative ? "model" : "heuristic" };
+    await db.aiSession.create({ data: { userId: user.id, kind: "essay", title: `Essay feedback — ${sourceDoc ?? `${text.slice(0, 40)}…`}`, input: JSON.stringify({ length: text.length, ...(sourceDoc ? { doc: sourceDoc } : {}) }), output: JSON.stringify(result), engine: result.engine } });
     await awardBadge(user.id, "essay-coached");
     return Response.json(result);
   }
