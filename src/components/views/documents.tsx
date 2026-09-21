@@ -10,10 +10,17 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2 } from "lucide-react";
+import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2, PenLine, CheckCircle2, Hourglass } from "lucide-react";
 
 type Doc = { id: string; name: string; kind: string; content: string; versions: number; updatedAt: string };
 type DocVersion = { content: string; savedAt: string; words: number };
+type ReviewRound = {
+  id: string; docId: string; docName: string;
+  counselor?: { id: string; name: string; avatarHue: number } | null;
+  requestNote: string; status: string;
+  strengths: string; consider: string; verdict: string;
+  reviewedAt: string | null; createdAt: string;
+};
 
 // Offline draft mirror — the $50-phone guarantee: if the connection drops
 // mid-sentence, the unsaved text survives a reload and is offered back.
@@ -59,6 +66,14 @@ export function DocumentsView() {
   const [recovered, setRecovered] = useState<{ content: string; minutes: number } | null>(null);
   const [offline, setOffline] = useState(false);
 
+  // draft review handoff — rounds on the active doc + who reviews them
+  const [rounds, setRounds] = useState<ReviewRound[] | null>(null);
+  const [counselor, setCounselor] = useState<{ id: string; name: string } | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareNote, setShareNote] = useState("");
+  const [sharing, setSharing] = useState(false);
+
   useEffect(() => {
     const upd = () => setOffline(!navigator.onLine);
     upd();
@@ -88,6 +103,26 @@ export function DocumentsView() {
   const load = () => api<{ docs: Doc[] }>("/api/documents").then((r) => setDocs(r.docs));
   useEffect(() => { load(); }, []);
 
+  const loadRounds = (docId: string) => {
+    setRounds(null);
+    api<{ rounds: ReviewRound[]; counselor: { id: string; name: string } | null }>(`/api/doc-reviews?docId=${docId}`)
+      .then((r) => { setRounds(r.rounds); setCounselor(r.counselor); })
+      .catch(() => { setRounds([]); setCounselor(null); });
+  };
+
+  const share = async () => {
+    if (!active) return;
+    setSharing(true);
+    try {
+      await api("/api/doc-reviews", { method: "POST", body: { docId: active.id, requestNote: shareNote } });
+      setShareOpen(false); setShareNote(""); setFeedbackOpen(true);
+      loadRounds(active.id);
+      toast({ title: "Draft shared", body: counselor ? `${counselor.name} will read it and answer here.` : "Your counselor will read it here.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not share", body: e.message, variant: "error" });
+    } finally { setSharing(false); }
+  };
+
   // autosave every 4s when dirty
   useEffect(() => {
     if (!dirty || !active) return;
@@ -107,7 +142,8 @@ export function DocumentsView() {
   }, [content, dirty, active]);
 
   const openDoc = (d: Doc) => {
-    setActive(d); setContent(d.content); setDirty(false); setHistoryOpen(false); setVersions(null); setRecovered(null);
+    setActive(d); setContent(d.content); setDirty(false); setHistoryOpen(false); setVersions(null); setRecovered(null); setComparing(null);
+    loadRounds(d.id);
     const mirror = readDrafts()[d.id];
     if (mirror && mirror.content.trim() && mirror.content !== d.content && mirror.ts > new Date(d.updatedAt).getTime()) {
       setRecovered({ content: mirror.content, minutes: Math.max(1, Math.round((Date.now() - mirror.ts) / 60000)) });
@@ -188,6 +224,12 @@ export function DocumentsView() {
                 <Button size="sm" variant="ghost" onClick={() => historyOpen ? setHistoryOpen(false) : loadHistory(active)} aria-expanded={historyOpen}>
                   <History size={13} className="mr-1" /> History {historyOpen ? <ChevronUp size={12} className="ml-1" /> : <ChevronDown size={12} className="ml-1" />}
                 </Button>
+                <Button size="sm" variant="ghost" onClick={() => setFeedbackOpen(!feedbackOpen)} aria-expanded={feedbackOpen}
+                  title={counselor ? `Share this draft with ${counselor.name} for a human review` : "Counselor feedback on this draft"}>
+                  <MailOpen size={13} className="mr-1" /> Feedback
+                  {rounds?.some((r) => r.status === "requested") && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-accent animate-pulse" aria-label="review pending" />}
+                  {feedbackOpen ? <ChevronUp size={12} className="ml-1" /> : <ChevronDown size={12} className="ml-1" />}
+                </Button>
                 <Button size="sm" variant="ghost" onClick={saveNow}><Save size={13} className="mr-1" /> Save version</Button>
                 <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(active.id)}><Trash2 size={13} /></Button>
               </div>
@@ -256,6 +298,80 @@ export function DocumentsView() {
                   )}
                 </div>
               )}
+              {feedbackOpen && (
+                <div className="border-b hairline bg-secondary/30 px-4 py-3 animate-rise" aria-label="Draft feedback rounds">
+                  {rounds === null ? (
+                    <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-10 rounded-md bg-secondary/60 animate-pulse" />)}</div>
+                  ) : (
+                    <>
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                      <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Human review rounds</span>
+                      {counselor && (
+                        <Button size="sm" variant="outline" className="h-6.5 px-2.5 text-[11px] ml-auto border-accent/50 text-accent hover:bg-accent/10" onClick={() => setShareOpen(true)} disabled={rounds.some((r) => r.status === "requested")}>
+                          <MailOpen size={11} className="mr-1" />
+                          {rounds.some((r) => r.status === "requested") ? "With " + counselor.name.split(" ")[0] + " now" : `Ask ${counselor.name.split(" ")[0]} to review`}
+                        </Button>
+                      )}
+                    </div>
+                    {!counselor && rounds.length === 0 ? (
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        When a counselor adds you to their caseload, you can share a draft here — read-only — and get a human review back: what works, what to revise, one honest sentence. The AI coach is instant; a counselor knows your whole story.
+                      </p>
+                    ) : rounds.length === 0 ? (
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        No rounds yet on this draft. Share it with {counselor?.name.split(" ")[0]} for a read — your text stays yours; they can read it, never edit your vault.
+                      </p>
+                    ) : (
+                      <ol className="space-y-2.5 max-h-72 overflow-y-auto grabbing-scroll pr-1 review-timeline">
+                        {rounds.map((r, i) => {
+                          const n = rounds.length - i;
+                          return (
+                            <li key={r.id} className="rounded-lg border hairline bg-card p-3.5">
+                              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                                <span className="font-mono text-[10px] text-muted-foreground">ROUND {n}</span>
+                                <span className="text-xs font-medium">{r.counselor?.name ?? "Counselor"}</span>
+                                {r.status === "requested" ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-2 py-0.5">
+                                    <Hourglass size={10} /> awaiting review
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-primary bg-primary/10 rounded-full px-2 py-0.5">
+                                    <CheckCircle2 size={10} /> reviewed
+                                  </span>
+                                )}
+                                <span className="ml-auto text-[10.5px] text-muted-foreground">{r.status === "reviewed" && r.reviewedAt ? `answered ${ago(r.reviewedAt)}` : `shared ${ago(r.createdAt)}`}</span>
+                              </div>
+                              {r.requestNote && (
+                                <p className="text-xs text-muted-foreground italic mb-2">“{r.requestNote}”</p>
+                              )}
+                              {r.status === "reviewed" && (
+                                <div className="space-y-2 mt-2">
+                                  {r.strengths && (
+                                    <div className="flex gap-2 text-[12.5px] leading-relaxed">
+                                      <CheckCircle2 size={13} className="text-primary shrink-0 mt-0.5" aria-hidden="true" />
+                                      <div><span className="text-[10px] font-semibold uppercase tracking-wider text-primary block">What works</span>{r.strengths}</div>
+                                    </div>
+                                  )}
+                                  {r.consider && (
+                                    <div className="flex gap-2 text-[12.5px] leading-relaxed">
+                                      <PenLine size={13} className="text-accent shrink-0 mt-0.5" aria-hidden="true" />
+                                      <div><span className="text-[10px] font-semibold uppercase tracking-wider text-accent block">Revise</span>{r.consider}</div>
+                                    </div>
+                                  )}
+                                  {r.verdict && (
+                                    <blockquote className="border-l-2 border-primary/50 pl-3 font-serif text-[13.5px] leading-relaxed italic">{r.verdict}</blockquote>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                    </>
+                  )}
+                </div>
+              )}
               <Textarea value={content} onChange={(e) => { setContent(e.target.value); setDirty(true); }}
                 className="border-0 rounded-none min-h-[420px] resize-y text-[14px] leading-[1.8] focus-visible:ring-0 font-serif"
                 placeholder="Paste or write here. Version history keeps every saved draft…" aria-label="Document content" />
@@ -269,6 +385,26 @@ export function DocumentsView() {
           )}
         </div>
       </div>
+
+      {shareOpen && active && (
+        <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4" role="dialog" aria-modal="true" onClick={() => setShareOpen(false)}>
+          <div className="bg-card rounded-xl border hairline p-5 w-full max-w-md space-y-4 card-shadow animate-rise" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display text-lg font-semibold">Share “{active.name}”</h3>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {counselor?.name} gets read-only access to <b>this draft as it is saved right now</b> — they can read and review it, never edit your vault. Save the latest version first if you've been typing.
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="share-note">Where should they look? (optional)</Label>
+              <Textarea id="share-note" value={shareNote} onChange={(e) => setShareNote(e.target.value)} rows={3}
+                placeholder="e.g. Does the generator story land, or should I switch to the WAEC paragraph?" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShareOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={share} disabled={sharing}>{sharing ? "Sharing…" : counselor ? `Share with ${counselor.name.split(" ")[0]}` : "Share"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {newOpen && (
         <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4" role="dialog" aria-modal="true" onClick={() => setNewOpen(false)}>

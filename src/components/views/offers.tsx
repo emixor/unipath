@@ -28,6 +28,7 @@ type Offer = {
 };
 type Summary = { cheapestId: string | null; richestId: string | null; nextDecisionId: string | null };
 type UniOption = { id: string; name: string; country: string; currency: string; tuitionIntl: number; livingCost: number };
+type ParsedOffer = { parsed: Record<string, any>; found: string[]; missing: string[]; engine: string; note: string };
 
 const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "SGD", "JPY", "CNY", "INR", "NGN", "AED", "KRW", "SEK", "NZD", "ZAR"];
 
@@ -47,6 +48,12 @@ export function OffersView() {
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // letter-import tab — paste, parse, confirm; the student stays the judge
+  const [tab, setTab] = useState<"manual" | "letter">("manual");
+  const [letter, setLetter] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [parsed, setParsed] = useState<ParsedOffer | null>(null);
+
   const empty = {
     universityId: "", program: "", degree: "bachelor", intake: "Fall 2027",
     tuition: "", living: "", currency: "USD", scholarshipName: "",
@@ -59,8 +66,52 @@ export function OffersView() {
   useEffect(() => { load(); }, []);
 
   const openAdd = () => {
-    setForm(empty); setAddOpen(true);
+    setForm(empty); setAddOpen(true); setTab("manual"); setLetter(""); setParsed(null);
     api<{ universities: UniOption[] }>("/api/universities?limit=200").then((r) => setUnis(r.universities)).catch(() => setUnis([]));
+  };
+
+  const parseLetter = async () => {
+    if (letter.trim().length < 40) {
+      toast({ title: "A little more text, please", body: "Paste the letter body — at least a few sentences.", variant: "error" });
+      return;
+    }
+    setParsing(true); setParsed(null);
+    try {
+      const r = await api<ParsedOffer>("/api/ai", { method: "POST", body: { action: "parse-offer", text: letter } });
+      setParsed(r);
+    } catch (e: any) {
+      toast({ title: "Could not read the letter", body: e.message, variant: "error" });
+    } finally { setParsing(false); }
+  };
+
+  const useParsed = () => {
+    if (!parsed) return;
+    const p = parsed.parsed;
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+    const uni = p.universityName
+      ? unis.find((u) => norm(u.name) === norm(p.universityName)) ?? unis.find((u) => norm(u.name).includes(norm(p.universityName)) || norm(p.universityName).includes(norm(u.name)))
+      : undefined;
+    const degree = typeof p.degree === "string" && /master|phd|bachelor/.test(p.degree) ? (p.degree.includes("phd") ? "phd" : p.degree) : "bachelor";
+    setForm((f) => ({
+      ...f,
+      ...(uni ? { universityId: uni.id, currency: uni.currency } : {}),
+      currency: p.currency ?? (uni?.currency ?? f.currency),
+      program: typeof p.program === "string" ? p.program : f.program,
+      degree,
+      intake: typeof p.intake === "string" ? p.intake : f.intake,
+      tuition: p.tuition != null ? String(p.tuition) : f.tuition,
+      living: p.living != null ? String(p.living) : f.living,
+      scholarshipName: typeof p.scholarshipName === "string" ? p.scholarshipName : f.scholarshipName,
+      scholarshipAmount: p.scholarshipAmount != null ? String(p.scholarshipAmount) : f.scholarshipAmount,
+      scholarshipRenewable: p.scholarshipRenewable != null ? !!p.scholarshipRenewable : f.scholarshipRenewable,
+      conditional: p.conditional != null ? !!p.conditional : f.conditional,
+      decideBy: typeof p.decideBy === "string" ? p.decideBy : f.decideBy,
+      notes: f.notes + (f.notes ? "\n" : "") + `Imported from your offer letter (${parsed.engine === "model" ? "AI read" : "pattern read"}) — verify against the official invoice.`,
+    }));
+    if (!uni && p.universityName) {
+      toast({ title: `Couldn't match “${p.universityName}” in Atlas`, body: "Pick the university from the list yourself — the numbers carried over.", variant: "error" });
+    }
+    setTab("manual");
   };
 
   const pickUni = (id: string) => {
@@ -326,7 +377,60 @@ export function OffersView() {
               <h3 className="font-display text-xl font-semibold">Add an offer</h3>
               <p className="text-xs text-muted-foreground mt-1">Numbers come from the letter — leave scholarship at zero if there isn't one. Nothing is wrong.</p>
             </div>
-            <div className="space-y-1.5">
+            <div className="flex rounded-lg border hairline p-0.5 bg-secondary/40" role="tablist" aria-label="How to add the offer">
+              {([
+                { id: "manual", label: "Fill manually" },
+                { id: "letter", label: "Paste the letter" },
+              ] as const).map((t) => (
+                <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+                  className={cn("flex-1 text-[12.5px] font-medium py-1.5 rounded-md transition-colors", tab === t.id ? "bg-card card-shadow text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {tab === "letter" ? (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="of-letter">The offer letter, pasted as text</Label>
+                  <Textarea id="of-letter" value={letter} onChange={(e) => setLetter(e.target.value)}
+                    className="min-h-[180px] font-serif text-[13.5px] leading-[1.8] bg-secondary/20"
+                    placeholder={`Dear Amara Okafor,\n\nCongratulations! Arizona State University is pleased to offer you admission to the Computer Science program for Fall 2027. Annual tuition is $35,280 and estimated living costs are $14,000 per year. You have been awarded the New American University Scholarship of $14,500 per year, renewable with a 3.0 GPA. Please confirm your decision by May 1, 2027…`} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="secondary" onClick={parseLetter} disabled={parsing}>
+                    {parsing ? "Reading…" : "Read the letter"}
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground">Nothing is saved from here until you confirm.</span>
+                </div>
+                {parsed && (
+                  <div className="rounded-lg border hairline bg-card p-3.5 animate-rise space-y-2.5">
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className={cn("font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full", parsed.engine === "model" ? "bg-primary/10 text-primary" : "bg-secondary text-secondary-foreground")}>
+                        {parsed.engine === "model" ? "AI read" : "pattern read"}
+                      </span>
+                      <span className="text-muted-foreground">{parsed.found.length} of {parsed.found.length + parsed.missing.length} fields found</span>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px]">
+                      {[
+                        ["University", parsed.parsed.universityName], ["Program", parsed.parsed.program],
+                        ["Intake", parsed.parsed.intake], ["Currency", parsed.parsed.currency],
+                        ["Tuition/yr", parsed.parsed.tuition], ["Living/yr", parsed.parsed.living],
+                        ["Scholarship", parsed.parsed.scholarshipName], ["Award/yr", parsed.parsed.scholarshipAmount],
+                        ["Conditional", parsed.parsed.conditional ? "yes" : undefined], ["Decide by", parsed.parsed.decideBy],
+                      ].map(([k, v]) => (
+                        <div key={k as string} className="flex justify-between gap-2 border-b hairline pb-1">
+                          <dt className="text-muted-foreground">{k}</dt>
+                          <dd className={cn("text-right truncate", v == null ? "text-muted-foreground/50" : "font-medium tabular-nums")}>{v == null ? "—" : String(v)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">{parsed.note}</p>
+                    <Button size="sm" onClick={useParsed}>Use these values — check before saving</Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+            <div className="space-y-4">
               <Label>University</Label>
               <Select value={form.universityId || undefined} onValueChange={pickUni}>
                 <SelectTrigger aria-label="University"><SelectValue placeholder={unis.length ? "Search and select…" : "Loading universities…"} /></SelectTrigger>
@@ -334,7 +438,6 @@ export function OffersView() {
                   {unis.map((u) => <SelectItem key={u.id} value={u.id}>{u.name} · {u.country}</SelectItem>)}
                 </SelectContent>
               </Select>
-            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="of-program">Program</Label>
@@ -391,6 +494,8 @@ export function OffersView() {
               <Textarea id="of-notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 placeholder="Housing deadline, GPA renewal threshold, who you asked about it…" className="min-h-[64px]" />
             </div>
+            </div>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" size="sm" onClick={() => setAddOpen(false)}>Cancel</Button>
               <Button size="sm" onClick={create} disabled={saving}>{saving ? "Adding…" : "Add offer"}</Button>

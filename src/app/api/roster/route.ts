@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
   });
 
   const studentIds = links.map((l) => l.studentId);
-  const [apps, tasks, docs, checkIns] = await Promise.all([
+  const [apps, tasks, docs, checkIns, reviews] = await Promise.all([
     db.application.findMany({
       where: { userId: { in: studentIds } },
       include: { university: { select: { id: true, name: true, country: true, slug: true } } },
@@ -51,6 +51,12 @@ export async function GET(req: NextRequest) {
     db.task.findMany({ where: { userId: { in: studentIds } }, orderBy: [{ done: "asc" }, { due: "asc" }] }),
     db.vaultDoc.findMany({ where: { userId: { in: studentIds } }, select: { userId: true, kind: true } }),
     db.wellbeingCheckIn.findMany({ where: { userId: { in: studentIds }, day: { gte: new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10) } }, orderBy: { day: "desc" } }),
+    db.docReview.findMany({
+      where: { counselorId: user.id, studentId: { in: studentIds } },
+      include: { doc: { select: { name: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 60,
+    }),
   ]);
 
   const students = links.map((link) => {
@@ -59,6 +65,8 @@ export async function GET(req: NextRequest) {
     const myTasks = tasks.filter((t) => t.userId === s.id);
     const myDocs = docs.filter((d) => d.userId === s.id);
     const myChecks = checkIns.filter((c) => c.userId === s.id);
+    const myReviews = reviews.filter((r) => r.studentId === s.id);
+    const pendingReviews = myReviews.filter((r) => r.status === "requested");
 
     const upcoming = myApps
       .filter((a) => a.deadline && a.status !== "decision")
@@ -82,6 +90,7 @@ export async function GET(req: NextRequest) {
     if (open.length >= 8) signals.push(`${open.length} open tasks — heaviest load in your caseload`);
     const idleDays = s.lastActiveDay ? Math.floor((Date.now() - new Date(s.lastActiveDay + "T12:00:00Z").getTime()) / DAY) : null;
     if (idleDays != null && idleDays >= 4) signals.push(`away for ${idleDays} days`);
+    if (pendingReviews.length) signals.push(`${pendingReviews.length} shared draft${pendingReviews.length > 1 ? "s" : ""} awaiting your review`);
 
     const byStatus: Record<string, number> = {};
     for (const a of myApps) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
@@ -121,6 +130,10 @@ export async function GET(req: NextRequest) {
       nextDeadline,
       signals,
       pulse,
+      reviews: myReviews.slice(0, 12).map((r) => ({
+        id: r.id, docId: r.docId, docName: r.doc.name, requestNote: r.requestNote,
+        status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt,
+      })),
       applications: myApps.map((a) => ({
         id: a.id, university: a.university.name, program: a.program, status: a.status,
         decision: a.decision, deadline: a.deadline?.toISOString() ?? null,

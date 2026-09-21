@@ -139,7 +139,7 @@ async function main() {
   await db.message.deleteMany(); await db.conversation.deleteMany(); await db.follow.deleteMany();
   await db.like.deleteMany(); await db.bookmark.deleteMany(); await db.comment.deleteMany();
   await db.post.deleteMany(); await db.portfolioEntry.deleteMany(); await db.aiSession.deleteMany();
-  await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.vaultDoc.deleteMany();
+  await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.docReview.deleteMany(); await db.vaultDoc.deleteMany();
   await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
   await db.wellbeingCheckIn.deleteMany();
   await db.counselorNote.deleteMany(); await db.rosterLink.deleteMany(); await db.roommateProfile.deleteMany();
@@ -421,7 +421,7 @@ What I bring is not just a 3.4 GPA converted from WAEC distinctions. It is a hab
 
 I want to study at Georgia Tech because I still can't answer the question from when I was fifteen: how do you engineer reliability into a grid that was never reliable? Our sorting robot failed eleven times in the workshop before working twice on stage. I build with whatever is at hand — a 3,000-student advising community, Saturday lessons for 25 kids, robots from e-waste. Tech would give that habit better tools.`;
   const essayV2 = `Draft 2 (feedback from Mrs. Nwosu applied):\n\nOpening was "I am passionate about engineering." She circled it twice and wrote: "Show us the generator." Rewriting from the scene instead.\n\nKept: the list of things I built. Cut: the paragraph about loving physics since childhood (everyone writes that).\n\nTo do: quantify the Discord numbers, ask Chinedu for the robotics failure count.`;
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: Buffer.from(essayV1).toString("base64"), versions: JSON.stringify([
+  const essayDoc = await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: Buffer.from(essayV1).toString("base64"), versions: JSON.stringify([
     { content: Buffer.from(essayV2).toString("base64"), savedAt: new Date(now - 7 * day).toISOString() },
     { content: Buffer.from(essayV3).toString("base64"), savedAt: new Date(now - 2 * day).toISOString() },
   ]) } });
@@ -530,7 +530,16 @@ NOTES
     { userId: amara.id, kind: "badge", title: "Badge earned: 7-day streak", body: "Consistency compounds. Keep the chain alive.", ref: "profile" },
     { userId: yusuf.id, kind: "follow", title: "Amara Okafor joined your network", body: "You have 3 mutual connections", ref: "people" },
   ]});
-  // conversations
+  // Mei's letter of intent — exists so Sophie's desk has a pending draft review
+  const meiLoi = await db.vaultDoc.create({ data: { userId: mei.id, name: "MSc CS letter of intent — ETH", kind: "loi", content: Buffer.from(`Dear Admissions Committee,
+
+I finished my bachelor's in software engineering at Zhejiang University in June, and I did the honest thing with the year that followed: I worked. Twelve months at a Hangzhou fintech taught me what lectures could not — what it means to keep a payment system alive when millions of people are awake and spending. Our reconciliation job once failed at 2 a.m. because two timezones disagreed about when a day ends; I fixed it, then wrote the team's first runbook so the next engineer would not learn it the way I did.
+
+I am applying to the ETH MSc in Computer Science because distributed systems is where my curiosity has settled, not where it started. The profiling course work of Prof. Alonso's group — and the D-INFK culture of building systems that survive contact with real traffic — is the environment where I want to test what I learned in production. After the runbook incident, I read every paper on clock synchronization I could find, and I want three semesters of being surrounded by people who ask harder versions of that question.
+
+What I ask of the committee is a reading of my trajectory, not my start: a strong record, a year of real failures, and a precise idea of what I still need to learn.`).toString("base64") } });
+
+  // ——— Chat conversations (realistic, not lorem) ———
   const conv1 = await db.conversation.create({ data: { userAId: amara.id, userBId: fatima.id } });
   await db.message.createMany({ data: [
     { conversationId: conv1.id, senderId: amara.id, content: "Fatima! Could you look at my GT 'why CS' paragraph this weekend?", createdAt: new Date(now - 26 * 3600000) },
@@ -619,6 +628,30 @@ NOTES
       await db.counselorNote.create({ data: { linkId: link.id, body: n.body, pinned: !!n.pinned, createdAt: new Date(now0 - n.daysAgo * 86400000) } });
     }
   }
+
+  // ——— Draft review handoff: a finished round on Amara's essay + one pending ———
+  await db.docReview.create({ data: {
+    docId: essayDoc.id, studentId: amara.id, counselorId: sophie.id,
+    requestNote: "Be honest about the ending — does the last line earn its place?",
+    status: "reviewed",
+    strengths: "The opening scene is doing real work now — the generator is a character, not a metaphor. The Discord numbers (3,000 members, 40 mentors) are concrete and verifiable. Your voice is consistent from first line to last.",
+    consider: "The Georgia Tech paragraph names Vertically Integrated Projects but doesn't say what YOU would build inside it — one sentence there would connect the community-building to the labs. The 'grid that coughs' callback lands; don't add a second callback.",
+    verdict: "This reads like it could only have been written by the person who ran those Saturday lessons — submit it when the VIP sentence is in.",
+    reviewedAt: new Date(now0 - 4 * day), createdAt: new Date(now0 - 5 * day),
+  } });
+  await db.docReview.create({ data: {
+    docId: essayDoc.id, studentId: amara.id, counselorId: sophie.id,
+    requestNote: "Round 2 — I added the VIP sentence. Does the essay hold at 650 words now?",
+    status: "requested", createdAt: new Date(now0 - 1 * day),
+  } });
+  await db.docReview.create({ data: {
+    docId: meiLoi.id, studentId: mei.id, counselorId: sophie.id,
+    requestNote: "Does the why-NOW paragraph read as an excuse or as a plan?",
+    status: "requested", createdAt: new Date(now0 - 22 * 3600000),
+  } });
+  await db.notification.create({ data: { userId: sophie.id, kind: "review", title: "Chen Mei-Ling shared a draft for review", body: "“MSc CS letter of intent — ETH” — Does the why-NOW paragraph read as an excuse or as a plan? Find it on your desk.", ref: "roster" } });
+  await db.notification.create({ data: { userId: sophie.id, kind: "review", title: "Amara Okafor shared a draft for review", body: "“Common App essay — draft 4” — Round 2, the VIP sentence went in. Find it on your desk.", ref: "roster" } });
+  await db.notification.create({ data: { userId: amara.id, kind: "review", title: "Sophie Laurent reviewed “Common App essay — draft 4”", body: "Strengths, revisions and one honest sentence — open your vault to read it.", ref: "documents" } });
 
   // ——— Roommate finder: opt-in profiles for the admitted/applying cohort ———
   const mkRoommate = (userId: string, universityId: string, intake: string, budget: number, prefs: { sleep: string; cleanliness: number; guests: string; smoking: boolean; noise: string; study: string }, bio: string) =>

@@ -90,7 +90,10 @@ export function MessagesView() {
     (async () => {
       const { io } = await import("socket.io-client");
       sock = io("/?XTransformPort=3003", {
-        transports: ["websocket", "polling"], forceNew: true, reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 1000, timeout: 8000,
+        // 4.5s gateway timeout: when the gateway isn't in the request path this
+        // halves the dead "reconnecting…" window before the relay takes over,
+        // while still tolerating a slow-but-real gateway handshake.
+        transports: ["websocket", "polling"], forceNew: true, reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 1000, timeout: 4500,
       });
       socketRef.current = sock;
       bind(sock);

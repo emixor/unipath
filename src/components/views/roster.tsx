@@ -16,7 +16,7 @@ import type { RosterData, RosterStudent } from "@/lib/types";
 import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
-  UserCheck, CalendarPlus, X as XIcon,
+  UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass,
 } from "lucide-react";
 
 /**
@@ -69,9 +69,12 @@ function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
   );
 }
 
-function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, expanded, onToggle }: {
+export type ReviewRound = NonNullable<RosterStudent["reviews"]>[number];
+
+function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, onReview, expanded, onToggle }: {
   s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
   onNote: () => void; onAssign: () => void; onRetract: (taskId: string, studentName: string) => void;
+  onReview: (round: ReviewRound) => void;
   expanded: boolean; onToggle: () => void;
 }) {
   const flag = FLAGS.find((f) => f.id === s.flag) ?? FLAGS[0];
@@ -104,6 +107,11 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, expanded, onT
           <div className="font-display text-xl font-semibold leading-none tabular-nums">{s.stats.apps}</div>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">apps</div>
         </div>
+        {s.reviews.some((r) => r.status === "requested") && (
+          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-2 py-1" title="A shared draft is waiting for your review">
+            <MailOpen size={11} /> draft
+          </span>
+        )}
         <ChevronDown size={16} className={cn("text-muted-foreground shrink-0 transition-transform mt-1.5", expanded && "rotate-180")} aria-hidden="true" />
       </button>
 
@@ -196,6 +204,33 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, expanded, onT
             )}
           </div>
 
+          {/* shared drafts — the review handoff (student-initiated, read-only) */}
+          {s.reviews.length > 0 && (
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Shared drafts · they asked you to read</div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto grabbing-scroll pr-1">
+                {s.reviews.map((r) => (
+                  <div key={r.id} className={cn("flex items-center gap-2 text-[12.5px] border rounded-lg px-2.5 py-2 bg-card", r.status === "requested" ? "border-accent/45 bg-accent/4" : "hairline")}>
+                    <MailOpen size={12} className={cn("shrink-0", r.status === "requested" ? "text-accent" : "text-muted-foreground")} aria-hidden="true" />
+                    <span className="font-medium truncate flex-1" title={r.docName}>{r.docName}</span>
+                    {r.status === "requested" ? (
+                      <>
+                        <span className="text-[10px] text-muted-foreground shrink-0 hidden md:inline">{r.requestNote ? "\u201C" + r.requestNote.slice(0, 40) + (r.requestNote.length > 40 ? "\u2026" : "") + "\u201D" : "no note"}</span>
+                        <Button size="sm" variant="outline" className="h-6.5 px-2.5 text-[11px] shrink-0 border-accent/50 text-accent hover:bg-accent/10" onClick={() => onReview(r)}>
+                          <PenLine size={11} className="mr-1" /> Review
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-primary shrink-0 inline-flex items-center gap-1">
+                        <CheckCircle2 size={11} /> reviewed
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* notes */}
           <div>
             <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Your session notes · private to you</div>
@@ -264,6 +299,14 @@ export function RosterView() {
   const [taskEst, setTaskEst] = useState("");
   const [taskApp, setTaskApp] = useState("");
   const [savingTask, setSavingTask] = useState(false);
+
+  // review draft dialog — read the shared text, answer with a structured review
+  const [reviewFor, setReviewFor] = useState<{ round: ReviewRound; student: RosterStudent } | null>(null);
+  const [reviewText, setReviewText] = useState<string | null>(null);
+  const [revStrengths, setRevStrengths] = useState("");
+  const [revConsider, setRevConsider] = useState("");
+  const [revVerdict, setRevVerdict] = useState("");
+  const [savingReview, setSavingReview] = useState(false);
 
   // add student dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -350,6 +393,32 @@ export function RosterView() {
     } catch (e: any) {
       toast({ title: "Could not retract", body: e.message, variant: "error" });
     }
+  };
+
+  const openReview = (round: ReviewRound, student: RosterStudent) => {
+    setReviewFor({ round, student });
+    setReviewText(null); setRevStrengths(""); setRevConsider(""); setRevVerdict("");
+    // Read-only text lives server-side; the roster link is the permission.
+    api<{ rounds: { id: string; content: string; docWords?: number }[] }>(`/api/doc-reviews?studentId=${student.student.id}`)
+      .then((r) => setReviewText(r.rounds.find((x) => x.id === round.id)?.content ?? ""))
+      .catch(() => setReviewText(""));
+  };
+
+  const submitReview = async () => {
+    if (!reviewFor) return;
+    setSavingReview(true);
+    try {
+      await api("/api/doc-reviews", {
+        method: "PATCH",
+        body: { id: reviewFor.round.id, strengths: revStrengths, consider: revConsider, verdict: revVerdict },
+      });
+      const name = reviewFor.student.student.name;
+      setReviewFor(null);
+      await load();
+      toast({ title: "Review sent", body: `${name} will find it attached to the draft in their vault.`, variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not send review", body: e.message, variant: "error" });
+    } finally { setSavingReview(false); }
   };
 
   const downloadDigest = () => {
@@ -456,6 +525,7 @@ export function RosterView() {
                   onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
                   onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
                   onRetract={retractTask}
+                  onReview={(round) => openReview(round, s)}
                 />
               ))}
             </div>
@@ -540,6 +610,57 @@ export function RosterView() {
             <Button variant="ghost" onClick={() => setAssignFor(null)}>Cancel</Button>
             <Button onClick={assignTask} disabled={!taskTitle.trim() || savingTask}>
               {savingTask ? "Assigning…" : "Assign task"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* review draft dialog — read-only shared text + structured review */}
+      <Dialog open={!!reviewFor} onOpenChange={(o) => !o && setReviewFor(null)}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display">Review “{reviewFor?.round.docName}”</DialogTitle>
+            <DialogDescription>
+              {reviewFor?.student.student.name} shared this draft read-only — you can read it, never edit their vault. Answer with what works, what to revise, and one honest sentence.
+            </DialogDescription>
+          </DialogHeader>
+          {reviewFor?.round.requestNote && (
+            <div className="rounded-lg border border-accent/35 bg-accent/6 px-3.5 py-2.5 text-[13px] leading-relaxed">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent block mb-0.5">They asked</span>
+              “{reviewFor.round.requestNote}”
+            </div>
+          )}
+          <div className="rounded-lg border hairline bg-secondary/25 max-h-52 overflow-y-auto grabbing-scroll p-3.5">
+            {reviewText === null ? (
+              <div className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-3.5 rounded bg-secondary/70 animate-pulse" style={{ width: `${94 - i * 11}%` }} />)}</div>
+            ) : (
+              <p className="font-serif text-[13px] leading-[1.8] whitespace-pre-wrap">{reviewText || "The draft is empty."}</p>
+            )}
+          </div>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="rv-strengths">What already works</Label>
+              <Textarea id="rv-strengths" value={revStrengths} onChange={(e) => setRevStrengths(e.target.value)} rows={2}
+                placeholder="Name the moments that land — so they keep them." />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="rv-consider">What to revise</Label>
+              <Textarea id="rv-consider" value={revConsider} onChange={(e) => setRevConsider(e.target.value)} rows={2}
+                placeholder="Be concrete: point at sentences, suggest directions. Never write it for them." />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="rv-verdict" className="flex items-center gap-2">
+                One honest sentence
+                <span className="text-[10px] font-normal text-muted-foreground uppercase tracking-wide">no admission predictions</span>
+              </Label>
+              <Input id="rv-verdict" value={revVerdict} onChange={(e) => setRevVerdict(e.target.value)}
+                placeholder="e.g. The generator story is yours — spend more of the word count inside it." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setReviewFor(null)}>Cancel</Button>
+            <Button onClick={submitReview} disabled={savingReview || (!revStrengths.trim() && !revConsider.trim() && !revVerdict.trim())}>
+              {savingReview ? "Sending…" : "Send review"}
             </Button>
           </DialogFooter>
         </DialogContent>

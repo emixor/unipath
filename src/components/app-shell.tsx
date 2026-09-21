@@ -14,7 +14,7 @@ import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
   Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
-  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag, UserCheck,
+  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag, UserCheck, PenLine,
 } from "lucide-react";
 
 const NAV: { section: string; items: { view: string; label: string; icon: any }[] }[] = [
@@ -262,6 +262,8 @@ function NotificationsDrawer() {
     roster: { icon: ClipboardList, tint: "text-primary" },
     task: { icon: UserCheck, tint: "text-accent" },
     flag: { icon: Flag, tint: "text-accent" },
+    review: { icon: PenLine, tint: "text-accent" },
+    offer: { icon: Handshake, tint: "text-primary" },
     system: { icon: Sparkle, tint: "text-muted-foreground" },
   };
 

@@ -205,5 +205,76 @@ export async function POST(req: NextRequest) {
     return Response.json({ answer, engine: "model" });
   }
 
+  /* ——— Offer-letter import: paste the letter, get a prefill, stay the judge ——— */
+  if (action === "parse-offer") {
+    const text = String(b.text ?? "").trim();
+    if (text.length < 40) return Response.json({ error: "Paste a bit more of the letter — there's nothing to read yet." }, { status: 400 });
+
+    // Pass 1: labeled heuristics. Works with no model configured; every hit
+    // is surfaced to the student as a suggestion, never auto-saved.
+    const found: Record<string, any> = {};
+    const curSym: Record<string, string> = { "$": "USD", "€": "EUR", "£": "GBP", "₦": "NGN", "¥": "JPY", "₩": "KRW" };
+    const currency = (/USD|US dollars/i.test(text) && "USD") || (/EUR|euros?/i.test(text) && "EUR") || (/GBP|pounds/i.test(text) && "GBP") || (/NGN|naira/i.test(text) && "NGN") || (Object.keys(curSym).find((s) => text.includes(s)) ?? null);
+    const amountNear = (re: RegExp): number | null => {
+      const m = text.match(re);
+      if (!m) return null;
+      const around = text.slice(Math.max(0, (m.index ?? 0) - 80), (m.index ?? 0) + 160);
+      const amt = around.match(/(?:[$€£₦¥]\s?)([\d][\d,]*(?:\.\d+)?)|([\d][\d,]{2,}(?:\.\d+)?)\s?(?:USD|EUR|GBP|NGN)/);
+      if (!amt) return null;
+      const n = Number((amt[1] ?? amt[2]).replace(/,/g, ""));
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const tuition = amountNear(/tuition|cost of attendance|annual fee|per year fee/i);
+    const scholarship = amountNear(/scholarship|award|grant|renewable|merit/i);
+    const living = amountNear(/living|stipend|housing|accommodation|room and board/i);
+    const intakeM = text.match(/(Fall|Spring|Summer|Autumn|Winter)\s*(Term|Semester|Intake)?\s*(20\d{2})/i);
+    const conditional = /conditional (?:offer|admission|on|upon)|subject to/i.test(text);
+    const uniM = text.split(/\n+/).map((l) => l.trim()).find((l) => /(University|College|Institute|Polytechnic|School)\b/i.test(l) && l.length < 90);
+    const progM = text.match(/(?:Master of|Bachelor of|B\.?S\.?c?\.?|M\.?S\.?c?\.?|M\.?Eng|B\.?Eng|Ph\.?D\.?)\s+[A-Z][A-Za-z &-]+|(?:program(?:me)?)\s*[:\-]\s*([A-Z][A-Za-z &-]{3,60})/i);
+    const decideM = text.match(/(?:by|before|no later than)\s+((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2})/i);
+    const heuristic = {
+      ...(currency ? { currency } : {}),
+      ...(tuition ? { tuition } : {}),
+      ...(scholarship ? { scholarshipAmount: scholarship } : {}),
+      ...(living ? { living } : {}),
+      ...(intakeM ? { intake: `${intakeM[1][0].toUpperCase()}${intakeM[1].slice(1).toLowerCase()} ${intakeM[3]}` } : {}),
+      ...(uniM ? { universityName: uniM.replace(/^(Dear|From|Congratulations[^,\n]*[,—-]\s*)/i, "").replace(/\s*[!,].*$/, "").trim() } : {}),
+      ...(progM ? { program: (progM[1] ?? progM[0]).trim().slice(0, 80) } : {}),
+      ...(decideM ? { decideBy: new Date(decideM[1].replace(",", "")).toISOString().slice(0, 10) } : {}),
+      conditional,
+    };
+
+    // Pass 2: the model, when present, reads the letter and fills the gaps.
+    let model: Record<string, any> | null = null;
+    const raw = await tryLLM([
+      { role: "assistant", content: "Extract admission-offer facts from the letter text. Reply with ONLY a JSON object, no prose, using exactly these keys (omit any you cannot find in the text — never guess): universityName, program, degree (bachelor|master|phd), intake (like \"Fall 2027\"), tuition (number, year 1, in the letter's currency), living (number, year 1), currency (ISO code), scholarshipName, scholarshipAmount (number per year), scholarshipRenewable (boolean), conditional (boolean), decideBy (YYYY-MM-DD). HARD RULE: only values literally present or trivially derivable from the letter." },
+      { role: "user", content: text.slice(0, 5000) },
+    ]);
+    if (raw) {
+      try {
+        const json = JSON.parse(raw.replace(/^```(?:json)?|```$/g, "").trim());
+        if (json && typeof json === "object") model = json;
+      } catch { /* model output wasn't JSON — heuristics stand alone */ }
+    }
+
+    const merged: Record<string, any> = { ...heuristic };
+    if (model) {
+      for (const [k, v] of Object.entries(model)) {
+        if (v === null || v === undefined || v === "") continue;
+        merged[k] = k === "conditional" ? !!v : v;
+      }
+    }
+    const FIELDS = ["universityName", "program", "degree", "intake", "tuition", "living", "currency", "scholarshipName", "scholarshipAmount", "conditional", "decideBy"];
+    const present = FIELDS.filter((f) => merged[f] !== undefined && merged[f] !== "");
+    const missing = FIELDS.filter((f) => !present.includes(f));
+    return Response.json({
+      parsed: merged,
+      found: present,
+      missing,
+      engine: model ? "model" : "heuristic",
+      note: "Every field here is a suggestion from your letter — check each number against the official invoice before you trust it.",
+    });
+  }
+
   return Response.json({ error: "Unknown action" }, { status: 400 });
 }

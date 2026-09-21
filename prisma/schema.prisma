@@ -69,6 +69,8 @@ model User {
   checkIns       WellbeingCheckIn[]
   rosterLinks    RosterLink[] @relation("rosterStudent")
   caseload       RosterLink[] @relation("rosterCounselor")
+  reviewsRequested DocReview[] @relation("docReviewsStudent")
+  reviewsGiven   DocReview[] @relation("docReviewsCounselor")
   roommateProfile RoommateProfile?
 }
 
@@ -184,6 +186,28 @@ model VaultDoc {
   versions  String   @default("[]") // JSON [{content, savedAt}]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  reviews   DocReview[]
+}
+
+// Draft review handoff — a student shares a vault draft with the counselor on
+// their desk; the counselor answers with a structured, text-only review.
+// The document stays the student's property: counselors read, never edit.
+model DocReview {
+  id          String    @id @default(cuid())
+  docId       String
+  doc         VaultDoc  @relation(fields: [docId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User      @relation("docReviewsStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  counselorId String
+  counselor   User      @relation("docReviewsCounselor", fields: [counselorId], references: [id], onDelete: Cascade)
+  requestNote String    @default("") // what the student wants eyes on
+  status      String    @default("requested") // requested | reviewed
+  strengths   String    @default("") // what already works
+  consider    String    @default("") // what to revise, concrete
+  verdict     String    @default("") // one honest sentence, no verdicts on admission
+  reviewedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 
 model Offer {

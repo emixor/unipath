@@ -236,3 +236,47 @@
 .animate-fadein { animation: fadein 200ms ease-out both; }
 @keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 .animate-pulse-soft { animation: pulse-soft 2.4s ease-in-out infinite; }
+
+/* Draft review handoff — rounds read like a letter thread: a hairline rail
+   down the left, each round a numbered card. Serif verdicts get a quote rail. */
+.review-timeline {
+  list-style: none;
+  position: relative;
+  padding-left: 14px;
+}
+.review-timeline::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: linear-gradient(to bottom, var(--primary) 0%, var(--hairline) 30%, var(--hairline) 100%);
+  opacity: 0.6;
+}
+.review-timeline > li {
+  position: relative;
+}
+.review-timeline > li::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1.5px solid var(--primary);
+}
+.review-timeline > li:first-child::before {
+  background: var(--primary);
+}
+.review-timeline blockquote {
+  quotes: none;
+}
+
+/* Offer-letter import — the paste area reads as paper, not a form field */
+textarea.font-serif::placeholder {
+  font-style: italic;
+  opacity: 0.55;
+}

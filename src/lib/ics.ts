@@ -7,8 +7,8 @@
 export type IcsEvent = {
   uid: string;
   title: string;
-  /** ISO datetime the event starts */
-  start: string;
+  /** ISO datetime the event starts (omit when allDayDate is given) */
+  start?: string;
   /** ISO datetime the event ends (defaults to start + 1h) */
   end?: string;
   description?: string;
@@ -57,10 +57,10 @@ export function buildIcs(events: IcsEvent[], calendarName = "UniPath"): string {
       `DTSTAMP:${stamp}`,
       e.allDayDate
         ? `DTSTART;VALUE=DATE:${e.allDayDate.replace(/-/g, "")}`
-        : `DTSTART:${fmtTimed(e.start)}`,
+        : `DTSTART:${fmtTimed(e.start ?? new Date().toISOString())}`,
       e.allDayDate
         ? `DTEND;VALUE=DATE:${e.allDayDate.replace(/-/g, "")}`
-        : `DTEND:${fmtTimed(e.end ?? new Date(new Date(e.start).getTime() + 3600000).toISOString())}`,
+        : `DTEND:${fmtTimed(e.end ?? new Date(new Date(e.start ?? Date.now()).getTime() + 3600000).toISOString())}`,
       `SUMMARY:${esc(e.title)}`,
     );
     if (e.description) lines.push(fold(`DESCRIPTION:${esc(e.description)}`));
