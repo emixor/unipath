@@ -401,9 +401,16 @@ async function main() {
     { t: "Delft math self-assessment", due: now + 8 * day, done: false, est: 120, sub: [] },
     { t: "Superscore report to Waterloo", due: now - day, done: true, est: 15, sub: [] },
     { t: "Stamps scholarship: community impact addendum", due: now + 6 * day, done: false, est: 60, sub: [{ label: "Collect Discord metrics", done: true }] },
+    // One counselor-assigned task, so the handoff provenance renders on a fresh seed.
+    { t: "Send Sophie the ASU scholarship essay draft before Friday", due: now + 2 * day, done: false, est: 30, sub: [], assignedBy: sophie.name, assignedById: sophie.id, detail: "Agreed in our Tuesday session: I want to see the Stamps addendum before you submit — annotations on, rough is fine." },
   ];
   for (const t of tasks) {
-    await db.task.create({ data: { userId: amara.id, title: t.t, due: new Date(t.due), done: t.done, estimateMins: t.est, subtasks: JSON.stringify(t.sub) } });
+    await db.task.create({ data: {
+      userId: amara.id, title: t.t, due: new Date(t.due), done: t.done, estimateMins: t.est, subtasks: JSON.stringify(t.sub),
+      detail: (t as any).detail ?? "",
+      assignedBy: (t as any).assignedBy ?? "", assignedById: (t as any).assignedById ?? "",
+      assignedAt: (t as any).assignedBy ? new Date(now - 2 * day) : null,
+    } });
   }
   const essayV1 = `The generator coughed twice before it agreed to light our street. In Ojota we called it "NEPA love" — the affection the grid showed us maybe four hours a day. My first engine was born on that budget: a DC motor salvaged from a dead fan, a solar panel bought with two years of lunch money, and a soldering iron I shared with three boys from the next compound.
 

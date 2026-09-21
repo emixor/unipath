@@ -14,7 +14,7 @@ import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
   Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
-  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag,
+  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag, UserCheck,
 } from "lucide-react";
 
 const NAV: { section: string; items: { view: string; label: string; icon: any }[] }[] = [
@@ -72,6 +72,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCommandOpen(true); }
     };
     window.addEventListener("keydown", onKey);
+    // Offline safety net: register the service worker once. It caches the
+    // offline fallback page + static assets, and serves the last good copy of
+    // pages when a 3G connection drops mid-session. API calls are never cached.
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        /* offline shell is a progressive enhancement — never block the app */
+      });
+    }
     return () => window.removeEventListener("keydown", onKey);
   }, [setCommandOpen]);
 
@@ -252,6 +260,7 @@ function NotificationsDrawer() {
     event: { icon: CalendarDays, tint: "text-primary" },
     pact: { icon: Handshake, tint: "text-primary" },
     roster: { icon: ClipboardList, tint: "text-primary" },
+    task: { icon: UserCheck, tint: "text-accent" },
     flag: { icon: Flag, tint: "text-accent" },
     system: { icon: Sparkle, tint: "text-muted-foreground" },
   };

@@ -91,13 +91,18 @@ export function Stat({ value, label, accent }: { value: React.ReactNode; label: 
 export function DeadlineChip({ days }: { days: number }) {
   const style = days < 0
     ? "bg-destructive/10 text-destructive"
-    : days <= 7
-      ? "bg-accent/12 text-accent"
-      : days <= 30
-        ? "bg-primary/10 text-primary"
-        : "bg-secondary text-secondary-foreground";
+    : days <= 3
+      ? "bg-destructive/8 text-accent ring-1 ring-inset ring-accent/30"
+      : days <= 7
+        ? "bg-accent/12 text-accent"
+        : days <= 30
+          ? "bg-primary/10 text-primary"
+          : "bg-secondary text-secondary-foreground";
   return (
     <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${style}`}>
+      {days >= -3 && days <= 3 && (
+        <span className="w-1.5 h-1.5 rounded-full bg-current motion-safe:animate-pulse" aria-hidden="true" />
+      )}
       {days < 0 ? `${-days}d overdue` : days === 0 ? "due today" : `${days}d left`}
     </span>
   );

@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
         myCheckIns: mine, theirCheckIns: theirs,
       };
     })() : null,
-    tasks: { open: openTasks.slice(0, 6).map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString() ?? null, done: t.done, estimateMins: t.estimateMins })), overdue: overdue.length, today: todayTasks.length, totalOpen: openTasks.length },
+    tasks: { open: openTasks.slice(0, 6).map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString() ?? null, done: t.done, estimateMins: t.estimateMins, assignedBy: t.assignedBy })), overdue: overdue.length, today: todayTasks.length, totalOpen: openTasks.length },
     roadmap: roadmap ? { title: roadmap.title, quarters: parse<any[]>(roadmap.quarters, []), targetDate: roadmap.targetDate, goal: roadmap.goal } : null,
     events: events.map((e) => ({ id: e.id, title: e.title, startAt: e.startAt, kind: e.kind, mode: e.mode, hue: 0, host: e.host, joined: e.rsvps.length > 0 })),
     feed: feed.map((p) => ({

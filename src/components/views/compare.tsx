@@ -6,6 +6,7 @@ import { api, fmtMoney, fmtCompact } from "@/lib/api";
 import { PageBanner, EmptyState } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Scale, X, Plus } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { University } from "@/lib/types";
 
 export function CompareView() {
@@ -48,13 +49,13 @@ export function CompareView() {
           action={<Button onClick={() => go("atlas")}>Browse the Atlas</Button>} />
       ) : (
         <>
-          <div className="overflow-x-auto grabbing-scroll -mx-4 px-4 md:mx-0 md:px-0">
-            <table className="w-full border-collapse min-w-[640px]" role="table" aria-label="University comparison table">
-              <thead>
+          <div className="overflow-x-auto grabbing-scroll -mx-4 px-4 md:mx-0 md:px-0 rounded-xl">
+            <table className="w-full border-collapse min-w-[640px] text-[13.5px]" role="table" aria-label="University comparison table">
+              <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm">
                 <tr>
-                  <th className="w-40" />
+                  <th className="w-40 border-b hairline" />
                   {unis.map((u) => (
-                    <th key={u.id} className="p-3 align-top text-left">
+                    <th key={u.id} className="p-3 align-top text-left border-b hairline">
                       <div className="h-1.5 w-12 rounded-full mb-2.5" style={{ background: `hsl(${(u.name.length * 37) % 360}, 35%, 45%)` }} />
                       <button onClick={() => go("university", { id: u.id })} className="font-display text-[15px] font-semibold leading-snug hover:underline underline-offset-4 text-left">{u.name}</button>
                       {compareIds.includes(u.id) && (
@@ -66,9 +67,9 @@ export function CompareView() {
               </thead>
               <tbody>
                 {rows.map((row, i) => (
-                  <tr key={row.label} className={i % 2 === 0 ? "bg-secondary/25" : ""}>
-                    <th scope="row" className="text-left font-medium text-xs uppercase tracking-wider text-muted-foreground px-3 py-3">{row.label}</th>
-                    {unis.map((u) => <td key={u.id} className="px-3 py-3 text-sm align-top">{row.get(u)}</td>)}
+                  <tr key={row.label} className={cn("transition-colors hover:bg-accent/6", i % 2 === 0 ? "bg-secondary/25" : "")}>
+                    <th scope="row" className="text-left font-medium text-xs uppercase tracking-wider text-muted-foreground px-3 py-3 whitespace-nowrap sticky left-0 bg-inherit">{row.label}</th>
+                    {unis.map((u) => <td key={u.id} className="px-3 py-3 align-top">{row.get(u)}</td>)}
                   </tr>
                 ))}
               </tbody>

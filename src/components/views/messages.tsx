@@ -6,7 +6,7 @@ import { api, timeAgo, fmtDate } from "@/lib/api";
 import { PageBanner, EmptyState, HueAvatar, SkeletonList } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MessageCircle, Send, ArrowLeft, Wifi, WifiOff, Flag, Ban } from "lucide-react";
+import { MessageCircle, Send, ArrowLeft, Wifi, WifiOff, Flag, Ban, Sparkle } from "lucide-react";
 import type { PublicUser } from "@/lib/types";
 
 type Conv = { id: string; other: { id: string; name: string; avatarHue: number; verified: string }; lastMessage: { content: string; createdAt: string; senderId: string } | null; unread: number };
@@ -19,6 +19,7 @@ export function MessagesView() {
   const [activeOther, setActiveOther] = useState<{ id: string; name: string; avatarHue: number; verified: string } | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [text, setText] = useState("");
+  const [fromTemplate, setFromTemplate] = useState(false);
   const [typing, setTyping] = useState(false);
   const [connected, setConnected] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -33,12 +34,18 @@ export function MessagesView() {
   });
   useEffect(() => { loadConvs(); }, []);
 
-  // open thread (from param or list)
+  // open thread (from param or list) — a `draft` param pre-fills the composer
+  // (e.g. a roommate intro template); it only seeds the box, sending stays manual.
+  // NOTE: openThread runs whenever params.with changes — `active` initialises
+  // to params.with, so guarding on !active would skip the very first open.
   useEffect(() => {
-    const target = params.with ?? active;
-    if (!target) return;
-    if (params.with && !active) openThread(params.with);
-  }, [params.with]);
+    if (!params.with) return;
+    openThread(params.with);
+    if (params.draft) {
+      setText(params.draft);
+      setFromTemplate(true);
+    }
+  }, [params.with, params.draft]);
 
   const openThread = async (otherId: string) => {
     setActive(otherId);
@@ -111,6 +118,7 @@ export function MessagesView() {
     if (!text.trim() || !active || !user) return;
     const content = text.trim();
     setText("");
+    setFromTemplate(false);
     const tempId = `tmp-${Date.now()}`;
     setMessages((ms) => [...ms, { id: tempId, senderId: user.id, content, createdAt: new Date().toISOString(), pending: true }]);
     // optimistic: persist then broadcast
@@ -205,10 +213,19 @@ export function MessagesView() {
                 <div ref={endRef} />
               </div>
 
-              <footer className="p-3 border-t hairline flex gap-2">
-                <Input value={text} onChange={(e) => { setText(e.target.value); onType(); }} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
-                  placeholder="Write a message…" className="flex-1" aria-label="Message" />
-                <Button onClick={send} disabled={!text.trim()} aria-label="Send"><Send size={15} /></Button>
+              <footer className="p-3 border-t hairline flex flex-col gap-1.5">
+                {fromTemplate && text && (
+                  <div className="flex items-center gap-1.5 text-[11px] text-accent">
+                    <Sparkle size={11} aria-hidden="true" />
+                    <span>Intro drafted from your aligned preferences — edit it so it sounds like you.</span>
+                    <button className="underline underline-offset-2 hover:text-foreground ml-1" onClick={() => setFromTemplate(false)} aria-label="Dismiss template hint">dismiss</button>
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Input value={text} onChange={(e) => { setText(e.target.value); onType(); }} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
+                    placeholder="Write a message…" className="flex-1" aria-label="Message" />
+                  <Button onClick={send} disabled={!text.trim()} aria-label="Send"><Send size={15} /></Button>
+                </div>
               </footer>
             </>
           ) : (

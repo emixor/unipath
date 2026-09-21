@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle } from "lucide-react";
+import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck } from "lucide-react";
 import type { Application, Task } from "@/lib/types";
 
 const COLUMNS = [
@@ -97,7 +97,9 @@ export function ApplicationsView() {
                   className={`rounded-xl border p-3 min-h-[180px] transition-colors ${dragOver === col.id && dragId ? "border-primary bg-primary/10 border-dashed" : "bg-secondary/40 hairline"}`}>
                   <div className="flex items-baseline justify-between mb-1">
                     <h3 className="text-[13px] font-semibold uppercase tracking-wider">{col.label}</h3>
-                    <span className={`text-xs tabular-nums ${dragOver === col.id && dragId ? "text-primary font-semibold" : "text-muted-foreground"}`}>{items.length}</span>
+                    <span className={`text-[10.5px] font-semibold tabular-nums rounded-full px-1.5 py-0.5 min-w-[20px] text-center transition-colors ${
+                      dragOver === col.id && dragId ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
+                    }`}>{items.length}</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mb-3">{col.hint}</p>
                   <div className="space-y-2.5">
@@ -344,7 +346,14 @@ function TasksBoard({ tasks, apps, reload }: { tasks: Task[]; apps: Application[
               <div className="flex items-center gap-3">
                 <button onClick={() => toggle(t)} aria-label="Complete task"><Circle size={17} className="text-muted-foreground hover:text-primary transition-colors" /></button>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm">{t.title}</div>
+                  <div className="text-sm flex items-center gap-2 flex-wrap">
+                    <span>{t.title}</span>
+                    {t.assignedBy && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-1.5 py-0.5" title={`Assigned by ${t.assignedBy}${t.assignedAt ? ` on ${fmtDate(t.assignedAt)}` : ""} — your call when it's done`}>
+                        <UserCheck size={10} aria-hidden="true" /> {t.assignedBy.split(" ")[0]}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
                     {appName && <span className="text-primary">{appName}</span>}
                     {t.due && <span>due {fmtDate(t.due)}</span>}

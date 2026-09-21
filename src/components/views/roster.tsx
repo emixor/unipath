@@ -11,10 +11,12 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { buildIcs, downloadIcs } from "@/lib/ics";
 import type { RosterData, RosterStudent } from "@/lib/types";
 import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
+  UserCheck, CalendarPlus, X as XIcon,
 } from "lucide-react";
 
 /**
@@ -67,8 +69,10 @@ function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
   );
 }
 
-function StudentCard({ s, onFlag, onNote, expanded, onToggle }: {
-  s: RosterStudent; onFlag: (flag: string) => void; onNote: () => void; expanded: boolean; onToggle: () => void;
+function StudentCard({ s, me, onFlag, onNote, onAssign, onRetract, expanded, onToggle }: {
+  s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
+  onNote: () => void; onAssign: () => void; onRetract: (taskId: string, studentName: string) => void;
+  expanded: boolean; onToggle: () => void;
 }) {
   const flag = FLAGS.find((f) => f.id === s.flag) ?? FLAGS[0];
   return (
@@ -166,6 +170,32 @@ function StudentCard({ s, onFlag, onNote, expanded, onToggle }: {
             <div className="text-[12.5px] text-muted-foreground">No applications yet — a good first conversation topic.</div>
           )}
 
+          {/* open tasks — live from their workspace, with assignment provenance */}
+          <div>
+            <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Open tasks · live from their workspace</div>
+            {s.tasks.length === 0 ? (
+              <p className="text-[12.5px] text-muted-foreground mb-1">No open tasks — assign one below if you agreed on next steps.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto grabbing-scroll pr-1">
+                {s.tasks.map((t) => (
+                  <div key={t.id} className={cn("flex items-center gap-2 text-[12.5px] border hairline rounded-lg px-2.5 py-1.5 bg-card", t.assignedById === me.id && "border-accent/40 bg-accent/4")}>
+                    {t.assignedBy ? <UserCheck size={12} className="text-accent shrink-0" aria-hidden="true" /> : <ListTodo size={12} className="text-muted-foreground shrink-0" aria-hidden="true" />}
+                    <span className="font-medium truncate flex-1">{t.title}</span>
+                    {t.due && <span className="text-[10.5px] text-muted-foreground shrink-0 tabular-nums">due {fmtDate(t.due, true)}</span>}
+                    <span className={cn("text-[10px] shrink-0 uppercase tracking-wide", t.assignedById === me.id ? "text-accent font-semibold" : "text-muted-foreground")}>
+                      {t.assignedById === me.id ? "you assigned" : t.assignedBy ? `by ${t.assignedBy.split(" ")[0]}` : "their own"}
+                    </span>
+                    {t.assignedById === me.id && (
+                      <button onClick={() => onRetract(t.id, s.student.name)} className="shrink-0 text-muted-foreground/60 hover:text-destructive transition-colors" title="Retract this assignment" aria-label={`Retract task ${t.title}`}>
+                        <XIcon size={12} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* notes */}
           <div>
             <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Your session notes · private to you</div>
@@ -200,6 +230,9 @@ function StudentCard({ s, onFlag, onNote, expanded, onToggle }: {
         <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onNote}>
           <StickyNote size={13} /> Note
         </Button>
+        <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onAssign}>
+          <ListTodo size={13} /> Assign task
+        </Button>
         <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={onToggle} aria-expanded={expanded}>
           {expanded ? "Collapse" : "Details"}
           <ChevronDown size={13} className={cn("transition-transform", expanded && "rotate-180")} />
@@ -210,7 +243,7 @@ function StudentCard({ s, onFlag, onNote, expanded, onToggle }: {
 }
 
 export function RosterView() {
-  const { toast, go } = useApp();
+  const { toast, go, user } = useApp();
   const [data, setData] = useState<RosterData | null>(null);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -222,6 +255,15 @@ export function RosterView() {
   const [noteBody, setNoteBody] = useState("");
   const [notePinned, setNotePinned] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
+
+  // assign task dialog
+  const [assignFor, setAssignFor] = useState<RosterStudent | null>(null);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDetail, setTaskDetail] = useState("");
+  const [taskDue, setTaskDue] = useState("");
+  const [taskEst, setTaskEst] = useState("");
+  const [taskApp, setTaskApp] = useState("");
+  const [savingTask, setSavingTask] = useState(false);
 
   // add student dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -281,6 +323,56 @@ export function RosterView() {
     } finally { setSavingNote(false); }
   };
 
+  const assignTask = async () => {
+    if (!assignFor || !taskTitle.trim()) return;
+    setSavingTask(true);
+    try {
+      await api("/api/roster", {
+        method: "POST",
+        body: {
+          action: "task", studentId: assignFor.student.id, title: taskTitle, detail: taskDetail,
+          due: taskDue || null, estimateMins: Number(taskEst) || 0, applicationId: taskApp || null,
+        },
+      });
+      setAssignFor(null); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp("");
+      await load();
+      toast({ title: "Task assigned", body: `${assignFor.student.name} will see it in their Command Center — with your name on it.`, variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not assign task", body: e.message, variant: "error" });
+    } finally { setSavingTask(false); }
+  };
+
+  const retractTask = async (taskId: string, studentName: string) => {
+    try {
+      await api("/api/roster", { method: "DELETE", body: { taskId } });
+      await load();
+      toast({ title: "Assignment retracted", body: `Removed from ${studentName}'s list before they started it.` });
+    } catch (e: any) {
+      toast({ title: "Could not retract", body: e.message, variant: "error" });
+    }
+  };
+
+  const downloadDigest = () => {
+    if (!data) return;
+    const events = data.students.flatMap((s) =>
+      s.applications
+        .filter((a) => a.deadline && a.status !== "decision")
+        .map((a) => ({
+          uid: `roster-${a.id}@unipath`,
+          title: `Deadline: ${s.student.name} — ${a.university}`,
+          allDayDate: a.deadline!.slice(0, 10),
+          description: `${a.program} · status: ${a.status.replace("progress", "in progress")} · student: ${s.student.name}${s.student.field ? ` (${s.student.field})` : ""}. Exported from your UniPath caseload.`,
+          location: a.university,
+        }))
+    );
+    if (events.length === 0) {
+      toast({ title: "Nothing to export", body: "No dated application deadlines on your desk right now." });
+      return;
+    }
+    downloadIcs(buildIcs(events, "UniPath caseload deadlines"), "unipath-caseload.ics");
+    toast({ title: "Calendar downloaded", body: `${events.length} deadline${events.length === 1 ? "" : "s"} as .ics — drops into Google Calendar, Outlook or any ICS app.`, variant: "success" });
+  };
+
   const addStudent = async (id: string, name: string) => {
     try {
       await api("/api/roster", { method: "POST", body: { action: "link", studentId: id } });
@@ -308,6 +400,9 @@ export function RosterView() {
         <div className="flex items-center gap-2 mt-4">
           <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add student</Button>
           <Button size="sm" variant="ghost" onClick={() => go("messages")}><MessageCircle size={14} /> Message a student</Button>
+          <Button size="sm" variant="ghost" onClick={downloadDigest} title="Export every dated deadline on your caseload as an .ics file">
+            <CalendarPlus size={14} /> Deadlines calendar
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => window.print()} className="hidden lg:inline-flex">
             <Printer size={14} /> Print caseload digest
           </Button>
@@ -354,10 +449,13 @@ export function RosterView() {
             <div className="grid gap-4 lg:grid-cols-2 items-start">
               {filtered.map((s) => (
                 <StudentCard key={s.linkId} s={s}
+                  me={{ id: user?.id ?? "", name: user?.name ?? "" }}
                   expanded={expanded === s.linkId}
                   onToggle={() => setExpanded(expanded === s.linkId ? null : s.linkId)}
                   onFlag={(flag) => setFlag(s, flag)}
                   onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
+                  onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
+                  onRetract={retractTask}
                 />
               ))}
             </div>
@@ -390,6 +488,58 @@ export function RosterView() {
             <Button variant="ghost" onClick={() => setNoteFor(null)}>Cancel</Button>
             <Button onClick={saveNote} disabled={!noteBody.trim() || savingNote}>
               {savingNote ? "Saving…" : "Save note"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* assign task dialog */}
+      <Dialog open={!!assignFor} onOpenChange={(o) => !o && setAssignFor(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display">Assign a task — {assignFor?.student.name}</DialogTitle>
+            <DialogDescription>
+              Lands in their Command Center with your name on it, plus a notification. They own the task — only they can tick it off.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="at-title">What needs doing</Label>
+              <Input id="at-title" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)}
+                placeholder="e.g. Send me a draft of the ASU scholarship essay before Friday" autoFocus />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="at-detail">Context (optional)</Label>
+              <Textarea id="at-detail" value={taskDetail} onChange={(e) => setTaskDetail(e.target.value)} rows={2}
+                placeholder="Why it matters, what good looks like, anything they should read first." />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="at-due">Due</Label>
+                <Input id="at-due" type="datetime-local" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="at-est">Est. minutes</Label>
+                <Input id="at-est" type="number" min={0} value={taskEst} onChange={(e) => setTaskEst(e.target.value)} placeholder="e.g. 45" />
+              </div>
+            </div>
+            {assignFor && assignFor.applications.length > 0 && (
+              <div className="space-y-1.5">
+                <Label>Link to one of their applications (optional)</Label>
+                <Select value={taskApp} onValueChange={setTaskApp}>
+                  <SelectTrigger><SelectValue placeholder="No linked application" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No linked application</SelectItem>
+                    {assignFor.applications.map((a) => <SelectItem key={a.id} value={a.id}>{a.university} — {a.program}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAssignFor(null)}>Cancel</Button>
+            <Button onClick={assignTask} disabled={!taskTitle.trim() || savingTask}>
+              {savingTask ? "Assigning…" : "Assign task"}
             </Button>
           </DialogFooter>
         </DialogContent>

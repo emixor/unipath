@@ -6,7 +6,7 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers } from "lucide-react";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers, UserCheck } from "lucide-react";
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
@@ -14,7 +14,7 @@ type Dash = {
   deadlineAlert: { count: number; window: number; order: { name: string; deadline: string }[] } | null;
   offerNudge: { university: string; decideBy: string | null } | null;
   pact: { id: string; goal: string; days: string[]; other: { id: string; name: string; avatarHue: number }; checkedInToday: boolean; myCheckIns: string[]; theirCheckIns: string[] } | null;
-  tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number }[]; overdue: number; today: number; totalOpen: number };
+  tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number; assignedBy?: string }[]; overdue: number; today: number; totalOpen: number };
   roadmap: { title: string; quarters: { q: string; label: string; items: { id: string; label: string; done: boolean; tag: string }[] }[]; targetDate: string; goal: string } | null;
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
   feed: { id: string; content: string; createdAt: string; isStory: boolean; likeCount: number; commentCount: number; author: { id: string; name: string; avatarHue: number; verified: string; role: string; country: string }; anonymous: boolean }[];
@@ -285,6 +285,11 @@ export function DashboardView() {
                     {t.done ? <CheckCircle2 size={17} className="text-primary" /> : <Circle size={17} className="text-muted-foreground hover:text-primary transition-colors" />}
                   </button>
                   <span className={`text-sm flex-1 ${t.done ? "line-through text-muted-foreground" : ""}`}>{t.title}</span>
+                  {t.assignedBy && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent/10 rounded-full px-1.5 py-0.5 shrink-0" title={`Assigned by ${t.assignedBy} — your call when it's done`}>
+                      <UserCheck size={10} aria-hidden="true" /> {t.assignedBy.split(" ")[0]}
+                    </span>
+                  )}
                   {t.due && <DeadlineChip days={Math.ceil((new Date(t.due).getTime() - Date.now()) / 86400000)} />}
                   {t.estimateMins > 0 && <span className="text-[11px] text-muted-foreground hidden sm:inline">{t.estimateMins}m</span>}
                 </div>

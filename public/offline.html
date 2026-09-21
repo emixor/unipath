@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Offline — UniPath</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<style>
+  :root {
+    --paper: #FAF7F2; --ink: #1C1B22; --teal: #14524B; --terra: #C86B3C;
+    --hairline: rgba(28, 27, 34, 0.14); --muted: rgba(28, 27, 34, 0.62);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { height: 100%; }
+  body {
+    min-height: 100%; background: var(--paper); color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+    display: grid; place-items: center; padding: 24px;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 30rem; width: 100%; }
+  .card {
+    background: #fff; border: 1px solid var(--hairline); border-radius: 16px;
+    padding: 2rem 1.75rem; box-shadow: 0 1px 2px rgba(28,27,34,.05), 0 8px 28px rgba(28,27,34,.06);
+  }
+  .kicker {
+    font-size: 11px; letter-spacing: .18em; text-transform: uppercase;
+    font-weight: 700; color: var(--terra); margin-bottom: .9rem;
+  }
+  h1 {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 600;
+    font-size: 1.75rem; line-height: 1.2; text-wrap: balance; margin-bottom: .75rem;
+  }
+  p { font-size: .925rem; line-height: 1.65; color: var(--muted); margin-bottom: 1rem; }
+  p strong { color: var(--ink); font-weight: 600; }
+  ul { margin: 0 0 1.25rem 1.1rem; padding: 0; font-size: .875rem; line-height: 1.7; color: var(--muted); }
+  .row { display: flex; gap: .6rem; flex-wrap: wrap; }
+  button {
+    appearance: none; border: 0; cursor: pointer; font: inherit; font-weight: 600; font-size: .875rem;
+    padding: .6rem 1.1rem; border-radius: 999px; background: var(--teal); color: #fff;
+    transition: transform .15s ease-out, opacity .15s ease-out;
+  }
+  button:active { transform: scale(.98); }
+  button.ghost { background: transparent; color: var(--teal); border: 1px solid var(--hairline); }
+  .status { display: flex; align-items: center; gap: .45rem; font-size: .8rem; color: var(--muted); margin-top: 1.25rem; }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--terra); }
+  .dot.on { background: var(--teal); }
+  .art { margin: 0 0 1.25rem; }
+  @media (prefers-reduced-motion: no-preference) { .pulse { animation: pulse 1.6s ease-in-out infinite; } }
+  @keyframes pulse { 50% { opacity: .35; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <div class="art" aria-hidden="true">
+      <svg width="72" height="46" viewBox="0 0 72 46" fill="none">
+        <path d="M2 44 C 18 40, 22 18, 40 18 S 60 30, 70 12" stroke="#14524B" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 7"/>
+        <circle cx="40" cy="18" r="4.5" fill="#C86B3C"/>
+        <circle cx="2" cy="44" r="3" fill="#14524B"/>
+      </svg>
+    </div>
+    <div class="kicker">Path · Offline</div>
+    <h1>The network dropped, not your progress.</h1>
+    <p>
+      UniPath couldn't reach the internet just now. <strong>Anything you typed into a draft is saved
+      on this device</strong> — vault essays mirror locally as you write, and the last pages you
+      opened may still be readable from this phone.
+    </p>
+    <ul>
+      <li>Drafts you were editing stay in this browser — reopen the vault and look for the recovery banner.</li>
+      <li>Everything syncs again the moment you're back on 3G or Wi-Fi.</li>
+    </ul>
+    <div class="row">
+      <button onclick="location.reload()">Try again</button>
+      <button class="ghost" onclick="location.href='/'">Go to start</button>
+    </div>
+    <div class="status"><span id="dot" class="dot pulse"></span><span id="label">Waiting for the network…</span></div>
+  </div>
+</main>
+<script>
+  function update(online) {
+    document.getElementById("dot").className = "dot" + (online ? " on" : " pulse");
+    document.getElementById("label").textContent = online
+      ? "Network is back — tap “Try again”."
+      : "Waiting for the network…";
+  }
+  update(navigator.onLine);
+  addEventListener("online", function () { update(true); });
+  addEventListener("offline", function () { update(false); });
+</script>
+</body>
+</html>

@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       include: { university: { select: { id: true, name: true, country: true, slug: true } } },
       orderBy: { deadline: "asc" },
     }),
-    db.task.findMany({ where: { userId: { in: studentIds } }, orderBy: { due: "asc" } }),
+    db.task.findMany({ where: { userId: { in: studentIds } }, orderBy: [{ done: "asc" }, { due: "asc" }] }),
     db.vaultDoc.findMany({ where: { userId: { in: studentIds } }, select: { userId: true, kind: true } }),
     db.wellbeingCheckIn.findMany({ where: { userId: { in: studentIds }, day: { gte: new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10) } }, orderBy: { day: "desc" } }),
   ]);
@@ -125,6 +125,12 @@ export async function GET(req: NextRequest) {
         id: a.id, university: a.university.name, program: a.program, status: a.status,
         decision: a.decision, deadline: a.deadline?.toISOString() ?? null,
       })),
+      // Open tasks, latest assignments first — provenance included so the
+      // counselor can tell what they assigned from what the student wrote.
+      tasks: myTasks.filter((t) => !t.done).slice(0, 10).map((t) => ({
+        id: t.id, title: t.title, due: t.due?.toISOString() ?? null,
+        assignedBy: t.assignedBy, assignedById: t.assignedById, assignedAt: t.assignedAt?.toISOString() ?? null,
+      })),
       notes: link.notes.map((n) => ({ id: n.id, body: n.body, pinned: n.pinned, createdAt: n.createdAt })),
     };
   });
@@ -182,6 +188,38 @@ export async function POST(req: NextRequest) {
     return Response.json({ note: { id: note.id, body: note.body, pinned: note.pinned, createdAt: note.createdAt } }, { status: 201 });
   }
 
+  // Counselor assigns a task into the student's real workspace. The task is
+  // the student's to run (they own done/delete); we only author it + notify.
+  if (b.action === "task") {
+    if (!b.studentId || !b.title?.trim()) return Response.json({ error: "Task needs a student and a title" }, { status: 400 });
+    const student = await db.user.findUnique({ where: { id: b.studentId } });
+    if (!student || !student.role.includes("student")) return Response.json({ error: "Student not found" }, { status: 400 });
+    const link = await db.rosterLink.upsert({
+      where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } },
+      create: { counselorId: user.id, studentId: b.studentId },
+      update: {},
+    });
+    const task = await db.task.create({
+      data: {
+        userId: b.studentId,
+        title: b.title.trim().slice(0, 240),
+        detail: typeof b.detail === "string" ? b.detail.slice(0, 2000) : "",
+        applicationId: b.applicationId || null,
+        estimateMins: Number(b.estimateMins ?? 0),
+        due: b.due ? new Date(b.due) : null,
+        assignedBy: user.name, assignedById: user.id, assignedAt: new Date(),
+      },
+    });
+    await db.notification.create({
+      data: {
+        userId: b.studentId, kind: "task",
+        title: `${user.name} assigned you a task`,
+        body: task.title, ref: "applications",
+      },
+    });
+    return Response.json({ task: { id: task.id, title: task.title, due: task.due?.toISOString() ?? null, assignedBy: task.assignedBy, assignedById: task.assignedById, assignedAt: task.assignedAt?.toISOString() ?? null }, linkId: link.id }, { status: 201 });
+  }
+
   if (b.action === "flag") {
     if (!b.studentId || !["none", "watch", "risk", "celebrate"].includes(b.flag)) return Response.json({ error: "Flag must be none | watch | risk | celebrate" }, { status: 400 });
     let link = await db.rosterLink.findUnique({ where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } } });
@@ -224,11 +262,20 @@ export async function DELETE(req: NextRequest) {
     await db.counselorNote.delete({ where: { id: b.noteId } });
     return Response.json({ ok: true });
   }
+  if (b.taskId) {
+    // A counselor can only retract a task they authored, and only while it's
+    // still open — once the student owns the work, it stays their call.
+    const task = await db.task.findUnique({ where: { id: b.taskId } });
+    if (!task || task.assignedById !== user.id) return Response.json({ error: "Task not found or not yours" }, { status: 404 });
+    if (task.done) return Response.json({ error: "That task is already done — it belongs to their history now" }, { status: 409 });
+    await db.task.delete({ where: { id: b.taskId } });
+    return Response.json({ ok: true });
+  }
   if (b.studentId) {
     const link = await db.rosterLink.findUnique({ where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } } });
     if (!link) return Response.json({ error: "Student not on your desk" }, { status: 404 });
     await db.rosterLink.delete({ where: { id: link.id } });
     return Response.json({ ok: true });
   }
-  return Response.json({ error: "Missing noteId or studentId" }, { status: 400 });
+  return Response.json({ error: "Missing noteId, taskId or studentId" }, { status: 400 });
 }

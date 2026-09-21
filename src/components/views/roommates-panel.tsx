@@ -27,6 +27,26 @@ const NOISE = [{ v: "quiet", l: "Quiet" }, { v: "moderate", l: "Moderate" }, { v
 const STUDY = [{ v: "in-room", l: "In my room" }, { v: "library", l: "Library" }, { v: "mixed", l: "Mix of both" }];
 const CLEAN_WORDS = ["", "Lived-in", "Relaxed", "Balanced", "Tidy", "Spotless"];
 
+/**
+ * Intro template for a roommate hello — built ONLY from the traits you can
+ * actually see (aligned rows, campus, budget gap). Editable before sending;
+ * it seeds the composer, it never auto-sends.
+ */
+function roommateIntro(p: RoommateProfileT, myBudget: number): string {
+  const aligned = (p.prefsVsMine ?? []).filter((t) => t.ok).map((t) => t.label.toLowerCase());
+  const campus = p.university?.name ?? "the same campus";
+  const parts: string[] = [];
+  parts.push(`Hi ${p.user.name.split(" ")[0]}! I saw your housing profile — we're both heading to ${campus.split(",")[0]} (${p.intake}).`);
+  if (aligned.length) {
+    const list = aligned.length === 1 ? aligned[0] : aligned.length === 2 ? `${aligned[0]} and ${aligned[1]}` : `${aligned.slice(0, -1).join(", ")}, and ${aligned[aligned.length - 1]}`;
+    parts.push(`We line up on ${list}, which feels like a good start.`);
+  }
+  const gap = Math.abs(p.budget - myBudget);
+  if (gap <= 150) parts.push(`Our budgets are close (you ~${Math.round(p.budget)}, me ~${Math.round(myBudget)} a month), so a shared place might work.`);
+  parts.push(`Would you be up for comparing notes on housing — dorm lottery, flat listings, or group chats worth joining? No pressure either way.`);
+  return parts.join(" ");
+}
+
 type Form = {
   universityId: string; intake: string; budget: number; sleep: string;
   cleanliness: number; guests: string; smoking: boolean; noise: string; study: string; bio: string;
@@ -183,7 +203,9 @@ function MatchCard({ p, onMessage }: { p: RoommateProfileT; onMessage: () => voi
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="secondary" onClick={onMessage}><MessageCircle size={13} className="mr-1" /> Say hello</Button>
+        <Button size="sm" variant="secondary" onClick={onMessage} title="Opens a DM with a draft intro built from your aligned preferences — you edit it before sending">
+          <MessageCircle size={13} className="mr-1" /> Say hello
+        </Button>
         <span className="text-[11px] text-muted-foreground ml-auto">budget ≈ {fmtMoney(p.budget)}/mo</span>
       </div>
     </article>
@@ -279,7 +301,7 @@ export function RoommatesPanel() {
           <h2 className="font-display text-lg font-semibold mb-1">Heading to {data.mine.university?.name.split(",")[0]} too</h2>
           <p className="text-[12.5px] text-muted-foreground mb-4">Same campus, same intake window — sorted by how many preferences align with yours.</p>
           <div className="grid md:grid-cols-2 gap-4">
-            {myCampusMates.map((p) => <MatchCard key={p.id} p={p} onMessage={() => go("messages", { with: p.user.id })} />)}
+            {myCampusMates.map((p) => <MatchCard key={p.id} p={p} onMessage={() => go("messages", { with: p.user.id, draft: roommateIntro(p, data.mine!.budget) })} />)}
           </div>
         </div>
       )}
@@ -289,7 +311,7 @@ export function RoommatesPanel() {
           <h2 className="font-display text-lg font-semibold mb-1">Other campuses</h2>
           <p className="text-[12.5px] text-muted-foreground mb-4">Different destination, similar living style — useful for exchange terms or second thoughts.</p>
           <div className="grid md:grid-cols-2 gap-4">
-            {others.slice(0, 6).map((p) => <MatchCard key={p.id} p={p} onMessage={() => go("messages", { with: p.user.id })} />)}
+            {others.slice(0, 6).map((p) => <MatchCard key={p.id} p={p} onMessage={() => go("messages", { with: p.user.id, draft: roommateIntro(p, data.mine!.budget) })} />)}
           </div>
         </div>
       )}

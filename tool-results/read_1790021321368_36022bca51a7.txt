@@ -1,0 +1,457 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useState } from "react";
+     4→import { useApp } from "@/lib/store";
+     5→import { api, fmtDate, fmtMoney, fmtCompact, daysUntil, localIso } from "@/lib/api";
+     6→import { PageBanner, EmptyState, DeadlineChip, SkeletonList } from "@/components/ui-extra";
+     7→import { Button } from "@/components/ui/button";
+     8→import { Input } from "@/components/ui/input";
+     9→import { Textarea } from "@/components/ui/textarea";
+    10→import { Label } from "@/components/ui/label";
+    11→import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+    12→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+    13→import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+    14→import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle } from "lucide-react";
+    15→import type { Application, Task } from "@/lib/types";
+    16→
+    17→const COLUMNS = [
+    18→  { id: "shortlisted", label: "Shortlisted", hint: "flagged in the Atlas" },
+    19→  { id: "researching", label: "Researching", hint: "reading, comparing" },
+    20→  { id: "progress", label: "In progress", hint: "essays & forms underway" },
+    21→  { id: "submitted", label: "Submitted", hint: "out of your hands" },
+    22→  { id: "decision", label: "Decision", hint: "offers & outcomes" },
+    23→];
+    24→
+    25→export function ApplicationsView() {
+    26→  const { go, toast } = useApp();
+    27→  const [apps, setApps] = useState<Application[] | null>(null);
+    28→  const [tasks, setTasks] = useState<Task[]>([]);
+    29→  const [recs, setRecs] = useState<any[]>([]);
+    30→  const [unis, setUnis] = useState<any[]>([]);
+    31→  const [tab, setTab] = useState("kanban");
+    32→  const [dragId, setDragId] = useState<string | null>(null);
+    33→  const [dragOver, setDragOver] = useState<string | null>(null);
+    34→
+    35→  const load = () => {
+    36→    Promise.all([
+    37→      api<{ applications: Application[] }>("/api/applications"),
+    38→      api<{ tasks: Task[] }>("/api/tasks"),
+    39→      api<{ recommenders: any[] }>("/api/recommenders"),
+    40→      api<{ universities: any[] }>("/api/universities"),
+    41→    ]).then(([a, t, r, u]) => { setApps(a.applications); setTasks(t.tasks); setRecs(r.recommenders); setUnis(u.universities.slice(0, 80)); });
+    42→  };
+    43→  useEffect(load, []);
+    44→
+    45→  const move = async (id: string, status: string) => {
+    46→    const prev = apps;
+    47→    setApps((a) => a?.map((x) => (x.id === id ? { ...x, status } : x)) ?? null);
+    48→    try {
+    49→      await api("/api/applications", { method: "PATCH", body: { id, status } });
+    50→      if (status === "submitted") toast({ title: "Submitted 📮", body: "Badge earned if it's your first.", variant: "success" });
+    51→    } catch { if (prev) setApps(prev); toast({ title: "Could not move", variant: "error" }); }
+    52→  };
+    53→
+    54→  const setDecision = async (id: string, decision: string) => {
+    55→    await api("/api/applications", { method: "PATCH", body: { id, decision } });
+    56→    load();
+    57→    if (decision === "offer") toast({ title: "OFFER recorded!", body: "Compare it against your other offers.", variant: "success" });
+    58→  };
+    59→
+    60→  const patchApp = async (id: string, body: any) => { await api("/api/applications", { method: "PATCH", body: { id, ...body } }); load(); };
+    61→  const deleteApp = async (id: string) => { await api("/api/applications", { method: "DELETE", body: { id } }); load(); toast({ title: "Removed" }); };
+    62→
+    63→  if (apps === null) return <div className="py-10"><SkeletonList rows={6} /></div>;
+    64→
+    65→  const urgentOrder = apps.filter((a) => a.deadline && daysUntil(a.deadline) >= 0 && daysUntil(a.deadline) <= 21).sort((a, b) => a.deadline!.localeCompare(b.deadline!));
+    66→
+    67→  return (
+    68→    <div className="py-8 animate-fadein">
+    69→      <PageBanner kicker="Command Center" title="Applications, under command"
+    70→        lede="Kanban, calendar and timeline views of one cycle. Drag between columns; the prioritizer flags when deadlines stack. Everything timezone-aware and autosaved." />
+    71→
+    72→      <Tabs value={tab} onValueChange={setTab}>
+    73→        <TabsList className="mb-6">
+    74→          <TabsTrigger value="kanban"><KanbanSquare size={14} className="mr-1.5" /> Kanban</TabsTrigger>
+    75→          <TabsTrigger value="calendar"><CalendarDays size={14} className="mr-1.5" /> Calendar</TabsTrigger>
+    76→          <TabsTrigger value="timeline"><GitCommitHorizontal size={14} className="mr-1.5" /> Timeline</TabsTrigger>
+    77→          <TabsTrigger value="tasks">Tasks</TabsTrigger>
+    78→          <TabsTrigger value="recommenders">Recommenders</TabsTrigger>
+    79→        </TabsList>
+    80→
+    81→        {/* ————— KANBAN ————— */}
+    82→        <TabsContent value="kanban">
+    83→          {urgentOrder.length >= 3 && (
+    84→            <div className="mb-5 rounded-xl border border-accent/40 bg-accent/5 p-4 text-sm flex gap-2.5">
+    85→              <AlertTriangle size={17} className="text-accent shrink-0 mt-0.5" />
+    86→              <p><strong>{urgentOrder.length} deadlines within 21 days.</strong> Suggested order: {urgentOrder.map((a) => a.university.name).join(" → ")}. Batch the essay skeleton first.</p>
+    87→            </div>
+    88→          )}
+    89→          <div className="grid md:grid-cols-3 xl:grid-cols-5 gap-4">
+    90→            {COLUMNS.map((col) => {
+    91→              const items = apps.filter((a) => a.status === col.id);
+    92→              return (
+    93→                <div key={col.id}
+    94→                  onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
+    95→                  onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver((c) => (c === col.id ? null : c)); }}
+    96→                  onDrop={() => { if (dragId) { move(dragId, col.id); setDragId(null); } setDragOver(null); }}
+    97→                  className={`rounded-xl border p-3 min-h-[180px] transition-colors ${dragOver === col.id && dragId ? "border-primary bg-primary/10 border-dashed" : "bg-secondary/40 hairline"}`}>
+    98→                  <div className="flex items-baseline justify-between mb-1">
+    99→                    <h3 className="text-[13px] font-semibold uppercase tracking-wider">{col.label}</h3>
+   100→                    <span className={`text-xs tabular-nums ${dragOver === col.id && dragId ? "text-primary font-semibold" : "text-muted-foreground"}`}>{items.length}</span>
+   101→                  </div>
+   102→                  <p className="text-[11px] text-muted-foreground mb-3">{col.hint}</p>
+   103→                  <div className="space-y-2.5">
+   104→                    {items.map((a) => (
+   105→                      <div key={a.id} draggable onDragStart={() => setDragId(a.id)}
+   106→                        className={`group relative rounded-lg border hairline bg-card p-3.5 pl-4 cursor-grab active:cursor-grabbing hover:card-shadow hover:-translate-y-px transition-all ${a.priority === 1 ? "border-l-2 border-l-accent" : ""} ${a.decision === "offer" ? "bg-primary/4 border-primary/30" : ""}`}>
+   107→                        {a.priority === 1 && (
+   108→                          <span className="absolute top-2.5 left-1 text-[8px] font-bold text-accent tracking-widest" aria-label="Top priority">★</span>
+   109→                        )}
+   110→                        <button className="text-[13px] font-medium leading-snug text-left hover:underline underline-offset-2" onClick={() => go("university", { id: a.universityId })}>{a.university.name}</button>
+   111→                        <div className="text-[11px] text-muted-foreground mt-0.5">{a.program}</div>
+   112→                        {a.deadline && (
+   113→                          <div className="mt-2"><DeadlineChip days={daysUntil(a.deadline)} /></div>
+   114→                        )}
+   115→                        <div className="flex items-center justify-between mt-2.5">
+   116→                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{a.intake}</span>
+   117→                          {a.status === "decision" && (
+   118→                            <Select value={a.decision} onValueChange={(v) => setDecision(a.id, v)}>
+   119→                              <SelectTrigger className="h-6 w-[104px] text-[11px] px-2"><SelectValue /></SelectTrigger>
+   120→                              <SelectContent>
+   121→                                <SelectItem value="none">no decision</SelectItem>
+   122→                                <SelectItem value="offer">OFFER</SelectItem>
+   123→                                <SelectItem value="waitlist">waitlist</SelectItem>
+   124→                                <SelectItem value="reject">rejected</SelectItem>
+   125→                              </SelectContent>
+   126→                            </Select>
+   127→                          )}
+   128→                        </div>
+   129→                        {a.decision !== "none" && (
+   130→                          <div className={`mt-2 text-[10.5px] font-bold uppercase tracking-wide ${a.decision === "offer" ? "text-primary" : a.decision === "reject" ? "text-destructive" : "text-muted-foreground"}`}>{a.decision === "offer" ? "◆ offer" : a.decision === "reject" ? "✕ rejected" : "… waitlist"}</div>
+   131→                        )}
+   132→                        <AppEdit a={a} unis={unis} onPatch={patchApp} onDelete={deleteApp} />
+   133→                      </div>
+   134→                    ))}
+   135→                  </div>
+   136→                  <NewAppDialog unis={unis} defaultStatus={col.id} onCreated={(app) => { setApps((x) => [...(x ?? []), app]); toast({ title: "Application added", variant: "success" }); }} />
+   137→                </div>
+   138→              );
+   139→            })}
+   140→          </div>
+   141→        </TabsContent>
+   142→
+   143→        {/* ————— CALENDAR ————— */}
+   144→        <TabsContent value="calendar">
+   145→          <CalendarBoard apps={apps} tasks={tasks} />
+   146→        </TabsContent>
+   147→
+   148→        {/* ————— TIMELINE ————— */}
+   149→        <TabsContent value="timeline">
+   150→          <div className="relative pl-6 border-l-2 border-border space-y-8 max-w-2xl">
+   151→            {apps.filter((a) => a.deadline).sort((a, b) => a.deadline!.localeCompare(b.deadline!)).map((a) => (
+   152→              <div key={a.id} className="relative">
+   153→                <span className={`absolute -left-[31px] w-3.5 h-3.5 rounded-full border-2 border-background ${daysUntil(a.deadline!) < 0 ? "bg-destructive" : daysUntil(a.deadline!) <= 14 ? "bg-accent" : "bg-primary"}`} />
+   154→                <div className="rounded-xl border hairline bg-card p-4">
+   155→                  <div className="flex flex-wrap items-center justify-between gap-2">
+   156→                    <div>
+   157→                      <div className="font-medium text-sm">{a.university.name} — {a.program}</div>
+   158→                      <div className="text-xs text-muted-foreground mt-0.5">{fmtDate(a.deadline)} · {a.intake}</div>
+   159→                    </div>
+   160→                    <DeadlineChip days={daysUntil(a.deadline!)} />
+   161→                  </div>
+   162→                  <div className="mt-2.5 h-1.5 rounded-full bg-secondary overflow-hidden">
+   163→                    <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.max(6, Math.min(100, (1 - daysUntil(a.deadline!) / 120) * 100))}%` }} />
+   164→                  </div>
+   165→                </div>
+   166→              </div>
+   167→            ))}
+   168→            {apps.filter((a) => a.deadline).length === 0 && <div className="text-sm text-muted-foreground py-6">No dated applications yet.</div>}
+   169→          </div>
+   170→        </TabsContent>
+   171→
+   172→        {/* ————— TASKS ————— */}
+   173→        <TabsContent value="tasks"><TasksBoard tasks={tasks} apps={apps} reload={load} /></TabsContent>
+   174→
+   175→        {/* ————— RECOMMENDERS ————— */}
+   176→        <TabsContent value="recommenders"><RecommendersBoard recs={recs} reload={load} /></TabsContent>
+   177→      </Tabs>
+   178→    </div>
+   179→  );
+   180→}
+   181→
+   182→function AppEdit({ a, unis, onPatch, onDelete }: { a: Application; unis: any[]; onPatch: (id: string, body: any) => void; onDelete: (id: string) => void }) {
+   183→  const [open, setOpen] = useState(false);
+   184→  const [notes, setNotes] = useState(a.notes);
+   185→  const [program, setProgram] = useState(a.program);
+   186→  const [deadline, setDeadline] = useState(a.deadline ? localIso(new Date(a.deadline)) : "");
+   187→  return (
+   188→    <Dialog open={open} onOpenChange={setOpen}>
+   189→      <DialogTrigger asChild>
+   190→        <button className="mt-2 text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2">edit details</button>
+   191→      </DialogTrigger>
+   192→      <DialogContent className="max-w-md" aria-describedby={undefined}>
+   193→        <DialogHeader><DialogTitle className="font-display">{a.university.name}</DialogTitle></DialogHeader>
+   194→        <div className="space-y-4">
+   195→          <div className="space-y-1.5">
+   196→            <Label>Program</Label>
+   197→            <Input value={program} onChange={(e) => setProgram(e.target.value)} />
+   198→          </div>
+   199→          <div className="space-y-1.5">
+   200→            <Label>Deadline</Label>
+   201→            <Input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+   202→          </div>
+   203→          <div className="space-y-1.5">
+   204→            <Label>Notes</Label>
+   205→            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} placeholder="What's left? Who's waiting on you?" />
+   206→          </div>
+   207→          <div className="flex justify-between">
+   208→            <Button variant="ghost" size="sm" className="text-destructive" onClick={() => { onDelete(a.id); setOpen(false); }}><Trash2 size={13} className="mr-1" /> Remove</Button>
+   209→            <Button size="sm" onClick={() => { onPatch(a.id, { notes, program, deadline: deadline || null }); setOpen(false); }}>Save</Button>
+   210→          </div>
+   211→        </div>
+   212→      </DialogContent>
+   213→    </Dialog>
+   214→  );
+   215→}
+   216→
+   217→function NewAppDialog({ unis, defaultStatus, onCreated }: { unis: any[]; defaultStatus: string; onCreated: (a: Application) => void }) {
+   218→  const [open, setOpen] = useState(false);
+   219→  const [uniId, setUniId] = useState("");
+   220→  const [program, setProgram] = useState("");
+   221→  const [deadline, setDeadline] = useState("");
+   222→  const [busy, setBusy] = useState(false);
+   223→  const toast = useApp((s) => s.toast);
+   224→
+   225→  const create = async () => {
+   226→    if (!uniId || !program.trim()) { toast({ title: "Pick a university and program", variant: "error" }); return; }
+   227→    setBusy(true);
+   228→    try {
+   229→      const r = await api<{ application: Application }>("/api/applications", { method: "POST", body: { universityId: uniId, program, status: defaultStatus, deadline: deadline || null } });
+   230→      onCreated(r.application); setOpen(false); setUniId(""); setProgram(""); setDeadline("");
+   231→    } catch (e: any) { toast({ title: e.message, variant: "error" }); }
+   232→    finally { setBusy(false); }
+   233→  };
+   234→
+   235→  return (
+   236→    <Dialog open={open} onOpenChange={setOpen}>
+   237→      <DialogTrigger asChild>
+   238→        <button className="mt-3 w-full border border-dashed hairline rounded-lg py-2 text-xs text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors inline-flex items-center justify-center gap-1"><Plus size={13} /> add here</button>
+   239→      </DialogTrigger>
+   240→      <DialogContent className="max-w-md">
+   241→        <DialogHeader><DialogTitle className="font-display">Track an application</DialogTitle></DialogHeader>
+   242→        <div className="space-y-4">
+   243→          <div className="space-y-1.5">
+   244→            <Label>University</Label>
+   245→            <Select value={uniId} onValueChange={setUniId}>
+   246→              <SelectTrigger><SelectValue placeholder="Choose from the Atlas…" /></SelectTrigger>
+   247→              <SelectContent className="max-h-64">
+   248→                {unis.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
+   249→              </SelectContent>
+   250→            </Select>
+   251→          </div>
+   252→          <div className="space-y-1.5">
+   253→            <Label>Program</Label>
+   254→            <Input value={program} onChange={(e) => setProgram(e.target.value)} placeholder="e.g. Computer Science" />
+   255→          </div>
+   256→          <div className="space-y-1.5">
+   257→            <Label>Deadline</Label>
+   258→            <Input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+   259→          </div>
+   260→          <Button onClick={create} disabled={busy} className="w-full">{busy ? "Adding…" : "Add application"}</Button>
+   261→        </div>
+   262→      </DialogContent>
+   263→    </Dialog>
+   264→  );
+   265→}
+   266→
+   267→function CalendarBoard({ apps, tasks }: { apps: Application[]; tasks: Task[] }) {
+   268→  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+   269→  const year = month.getFullYear(); const mon = month.getMonth();
+   270→  const first = new Date(year, mon, 1);
+   271→  const startDay = (first.getDay() + 6) % 7;
+   272→  const daysInMonth = new Date(year, mon + 1, 0).getDate();
+   273→  const cells: (Date | null)[] = [...Array(startDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => new Date(year, mon, i + 1))];
+   274→
+   275→  const eventsFor = (d: Date) => {
+   276→    const appsOnDay = apps.filter((a) => a.deadline && new Date(a.deadline).toDateString() === d.toDateString());
+   277→    const tasksOnDay = tasks.filter((t) => t.due && !t.done && new Date(t.due).toDateString() === d.toDateString());
+   278→    return { appsOnDay, tasksOnDay };
+   279→  };
+   280→
+   281→  return (
+   282→    <div>
+   283→      <div className="flex items-center justify-between mb-4 max-w-3xl">
+   284→        <h3 className="font-display text-lg font-semibold">{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
+   285→        <div className="flex gap-1.5">
+   286→          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon - 1, 1))}>←</Button>
+   287→          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon + 1, 1))}>→</Button>
+   288→        </div>
+   289→      </div>
+   290→      <div className="grid grid-cols-7 gap-1.5 max-w-4xl">
+   291→        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="text-[10px] uppercase tracking-wider text-muted-foreground text-center pb-1">{d}</div>)}
+   292→        {cells.map((d, i) => {
+   293→          if (!d) return <div key={i} />;
+   294→          const { appsOnDay, tasksOnDay } = eventsFor(d);
+   295→          const isToday = d.toDateString() === new Date().toDateString();
+   296→          return (
+   297→            <div key={i} className={`min-h-[76px] rounded-lg border hairline p-1.5 text-xs ${isToday ? "border-primary bg-primary/5" : "bg-card"}`}>
+   298→              <div className={`font-medium mb-1 ${isToday ? "text-primary" : ""}`}>{d.getDate()}</div>
+   299→              {appsOnDay.map((a) => (
+   300→                <div key={a.id} className="truncate rounded px-1 py-0.5 mb-0.5 bg-accent/12 text-accent text-[10px] font-medium" title={`${a.university.name} deadline`}>{a.university.name}</div>
+   301→              ))}
+   302→              {tasksOnDay.slice(0, 2).map((t) => (
+   303→                <div key={t.id} className="truncate rounded px-1 py-0.5 bg-secondary text-[10px]" title={t.title}>{t.title}</div>
+   304→              ))}
+   305→            </div>
+   306→          );
+   307→        })}
+   308→      </div>
+   309→    </div>
+   310→  );
+   311→}
+   312→
+   313→function TasksBoard({ tasks, apps, reload }: { tasks: Task[]; apps: Application[]; reload: () => void }) {
+   314→  const { toast } = useApp();
+   315→  const [title, setTitle] = useState("");
+   316→  const [appId, setAppId] = useState("");
+   317→  const [due, setDue] = useState("");
+   318→  const [est, setEst] = useState("");
+   319→
+   320→  const add = async () => {
+   321→    if (!title.trim()) return;
+   322→    await api("/api/tasks", { method: "POST", body: { title, applicationId: appId || null, due: due || null, estimateMins: Number(est) || 0 } });
+   323→    setTitle(""); setDue(""); setEst(""); setAppId(""); reload(); toast({ title: "Task added", variant: "success" });
+   324→  };
+   325→  const toggle = async (t: Task) => { await api("/api/tasks", { method: "PATCH", body: { id: t.id, done: !t.done } }); reload(); };
+   326→  const toggleSub = async (t: Task, i: number) => {
+   327→    const subtasks = t.subtasks.map((s, j) => (j === i ? { ...s, done: !s.done } : s));
+   328→    await api("/api/tasks", { method: "PATCH", body: { id: t.id, subtasks } }); reload();
+   329→  };
+   330→  const remove = async (id: string) => { await api("/api/tasks", { method: "DELETE", body: { id } }); reload(); };
+   331→  const remind = async (t: Task) => { await api("/api/tasks", { method: "PATCH", body: { id: t.id, done: t.done } }); toast({ title: "Noted", body: "This task stays pinned in your dashboard." }); };
+   332→
+   333→  const open = tasks.filter((t) => !t.done);
+   334→  const totalEst = open.reduce((a, t) => a + (t.estimateMins ?? 0), 0);
+   335→
+   336→  return (
+   337→    <div className="grid lg:grid-cols-[1fr_320px] gap-6">
+   338→      <div className="rounded-xl border hairline bg-card divide-y hairline overflow-hidden">
+   339→        {open.length === 0 && <div className="px-5 py-10 text-sm text-muted-foreground text-center">No open tasks — either you're a machine or you should add one below.</div>}
+   340→        {open.map((t) => {
+   341→          const appName = t.applicationId ? apps.find((a) => a.id === t.applicationId)?.university.name : null;
+   342→          return (
+   343→            <div key={t.id} className="px-4 py-3.5 group">
+   344→              <div className="flex items-center gap-3">
+   345→                <button onClick={() => toggle(t)} aria-label="Complete task"><Circle size={17} className="text-muted-foreground hover:text-primary transition-colors" /></button>
+   346→                <div className="flex-1 min-w-0">
+   347→                  <div className="text-sm">{t.title}</div>
+   348→                  <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
+   349→                    {appName && <span className="text-primary">{appName}</span>}
+   350→                    {t.due && <span>due {fmtDate(t.due)}</span>}
+   351→                    {t.estimateMins > 0 && <span>~{t.estimateMins}m</span>}
+   352→                  </div>
+   353→                </div>
+   354→                {t.due && <DeadlineChip days={daysUntil(t.due)} />}
+   355→                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+   356→                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remind(t)} title="Pin to dashboard"><BellRing size={13} /></Button>
+   357→                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remove(t.id)} title="Delete"><Trash2 size={13} /></Button>
+   358→                </div>
+   359→              </div>
+   360→              {t.subtasks.length > 0 && (
+   361→                <div className="ml-9 mt-1.5 space-y-1">
+   362→                  {t.subtasks.map((s, i) => (
+   363→                    <button key={i} onClick={() => toggleSub(t, i)} className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+   364→                      <span className={`w-3 h-3 rounded-sm border ${s.done ? "bg-primary border-primary" : "hairline"}`} aria-hidden="true" />
+   365→                      <span className={s.done ? "line-through" : ""}>{s.label}</span>
+   366→                    </button>
+   367→                  ))}
+   368→                </div>
+   369→              )}
+   370→            </div>
+   371→          );
+   372→        })}
+   373→        {tasks.some((t) => t.done) && (
+   374→          <div className="px-4 py-2.5 text-[11px] text-muted-foreground">{tasks.filter((t) => t.done).length} completed — nice.</div>
+   375→        )}
+   376→      </div>
+   377→
+   378→      <div className="space-y-4">
+   379→        <div className="rounded-xl border hairline bg-card p-4 space-y-3">
+   380→          <h3 className="font-display font-semibold">Add task</h3>
+   381→          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs doing?" onKeyDown={(e) => e.key === "Enter" && add()} />
+   382→          <Select value={appId} onValueChange={setAppId}>
+   383→            <SelectTrigger className="h-9"><SelectValue placeholder="Link to application (optional)" /></SelectTrigger>
+   384→            <SelectContent>{apps.map((a) => <SelectItem key={a.id} value={a.id}>{a.university.name}</SelectItem>)}</SelectContent>
+   385→          </Select>
+   386→          <div className="grid grid-cols-2 gap-2">
+   387→            <Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} className="h-9" />
+   388→            <Input type="number" value={est} onChange={(e) => setEst(e.target.value)} placeholder="Est. minutes" className="h-9" />
+   389→          </div>
+   390→          <Button className="w-full" size="sm" onClick={add}><Plus size={14} className="mr-1" /> Add</Button>
+   391→        </div>
+   392→        <div className="rounded-xl border hairline bg-secondary/40 p-4 text-sm">
+   393→          <div className="font-display font-semibold mb-1.5">Streak tracking</div>
+   394→          <p className="text-muted-foreground text-[13px] leading-relaxed">Open work: <strong className="text-foreground">{open.length} tasks</strong>{totalEst > 0 && <> ≈ <strong className="text-foreground">{fmtCompact(totalEst)} min</strong> total</>}. Clearing everything due this week earns the <em>Deadline Hero</em> badge.</p>
+   395→        </div>
+   396→      </div>
+   397→    </div>
+   398→  );
+   399→}
+   400→
+   401→function RecommendersBoard({ recs, reload }: { recs: any[]; reload: () => void }) {
+   402→  const { toast } = useApp();
+   403→  const [name, setName] = useState(""); const [email, setEmail] = useState(""); const [rel, setRel] = useState(""); const [due, setDue] = useState("");
+   404→
+   405→  const add = async () => {
+   406→    if (!name.trim()) return;
+   407→    await api("/api/recommenders", { method: "POST", body: { name, email, relationship: rel, due: due || null } });
+   408→    setName(""); setEmail(""); setRel(""); setDue(""); reload();
+   409→  };
+   410→  const setStatus = async (id: string, status: string) => { await api("/api/recommenders", { method: "PATCH", body: { id, status } }); reload(); };
+   411→  const nudge = async (r: any) => {
+   412→    const res = await api<{ message: string }>("/api/recommenders", { method: "PATCH", body: { id: r.id, remind: true } });
+   413→    toast({ title: "Reminder sent", body: res.message });
+   414→  };
+   415→  const remove = async (id: string) => { await api("/api/recommenders", { method: "DELETE", body: { id } }); reload(); };
+   416→
+   417→  const STATUS_STYLE: Record<string, string> = { requested: "bg-secondary text-secondary-foreground", accepted: "bg-primary/10 text-primary", submitted: "bg-primary text-primary-foreground", declined: "bg-destructive/10 text-destructive" };
+   418→
+   419→  return (
+   420→    <div className="grid lg:grid-cols-[1fr_320px] gap-6">
+   421→      <div className="space-y-3">
+   422→        {recs.length === 0 && (
+   423→          <div className="rounded-xl border hairline border-dashed p-8 text-center text-sm text-muted-foreground">
+   424→            No recommender requests yet. Teachers need <strong className="text-foreground">4+ weeks</strong> of lead time — ask early, ask politely.
+   425→          </div>
+   426→        )}
+   427→        {recs.map((r) => (
+   428→          <div key={r.id} className="rounded-xl border hairline bg-card p-4 flex flex-wrap items-center gap-3">
+   429→            <div className="flex-1 min-w-[180px]">
+   430→              <div className="text-sm font-medium">{r.name}</div>
+   431→              <div className="text-xs text-muted-foreground">{r.relationship}{r.email ? ` · ${r.email}` : ""}{r.due ? ` · due ${fmtDate(r.due)}` : ""}</div>
+   432→              {r.note && <div className="text-xs italic text-muted-foreground mt-1">{r.note}</div>}
+   433→            </div>
+   434→            <span className={`text-[10.5px] uppercase tracking-wider font-semibold px-2 py-1 rounded-full ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+   435→            <div className="flex gap-1.5">
+   436→              {r.status !== "submitted" && (
+   437→                <Button size="sm" variant="outline" onClick={() => nudge(r)}><BellRing size={13} className="mr-1" /> Nudge</Button>
+   438→              )}
+   439→              {r.status === "accepted" && <Button size="sm" variant="ghost" onClick={() => setStatus(r.id, "submitted")}>Mark submitted</Button>}
+   440→              <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => remove(r.id)} aria-label="Remove"><Trash2 size={13} /></Button>
+   441→            </div>
+   442→          </div>
+   443→        ))}
+   444→      </div>
+   445→      <div className="rounded-xl border hairline bg-card p-4 space-y-3 h-fit">
+   446→        <h3 className="font-display font-semibold">Request a letter</h3>
+   447→        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Recommender name" />
+   448→        <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email (optional)" />
+   449→        <Input value={rel} onChange={(e) => setRel(e.target.value)} placeholder="Relationship — e.g. Physics teacher" />
+   450→        <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+   451→        <Button className="w-full" size="sm" onClick={add}><Plus size={14} className="mr-1" /> Add request</Button>
+   452→        <p className="text-[11px] text-muted-foreground leading-relaxed">Nudges are gentle and capped at one per week — this is the polite-minder, not a spam cannon.</p>
+   453→      </div>
+   454→    </div>
+   455→  );
+   456→}
+   457→
