@@ -14,7 +14,7 @@ import { Stat } from "@/components/ui-extra";
 import { cn } from "@/lib/utils";
 import {
   GraduationCap, Plus, Trash2, Landmark, Check, X as XIcon, Hourglass,
-  ShieldCheck, Table2, Handshake, AlertCircle,
+  ShieldCheck, Table2, Handshake, AlertCircle, GitCompareArrows, X,
 } from "lucide-react";
 
 type Offer = {
@@ -54,6 +54,10 @@ export function OffersView() {
   const [parsing, setParsing] = useState(false);
   const [parsed, setParsed] = useState<ParsedOffer | null>(null);
 
+  // head-to-head compare — pick 2–3 offers, see every number next to each other
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+
   const empty = {
     universityId: "", program: "", degree: "bachelor", intake: "Fall 2027",
     tuition: "", living: "", currency: "USD", scholarshipName: "",
@@ -62,7 +66,11 @@ export function OffersView() {
   };
   const [form, setForm] = useState(empty);
 
-  const load = () => api<{ offers: Offer[]; summary: Summary }>("/api/offers").then((r) => { setOffers(r.offers); setSummary(r.summary); });
+  const load = () => api<{ offers: Offer[]; summary: Summary }>("/api/offers").then((r) => {
+    setOffers(r.offers); setSummary(r.summary);
+    setCompareIds((ids) => ids.filter((id) => r.offers.some((o) => o.id === id))); // prune removed offers
+    setCompareOpen((open) => open && r.offers.length >= 2);
+  });
   useEffect(() => { load(); }, []);
 
   const openAdd = () => {
@@ -170,6 +178,28 @@ export function OffersView() {
   const cheapest = useMemo(() => offers?.find((o) => o.id === summary.cheapestId) ?? null, [offers, summary]);
   const richest = useMemo(() => offers?.find((o) => o.id === summary.richestId) ?? null, [offers, summary]);
   const nextDec = useMemo(() => offers?.find((o) => o.id === summary.nextDecisionId) ?? null, [offers, summary]);
+
+  const toggleCompare = (o: Offer) => {
+    setCompareIds((ids) => {
+      if (ids.includes(o.id)) return ids.filter((x) => x !== o.id);
+      if (ids.length >= 3) {
+        toast({ title: "Three offers is a honest head-to-head", body: "Unselect one first — more columns than that stop being readable.", variant: "error" });
+        return ids;
+      }
+      return [...ids, o.id];
+    });
+  };
+  const compareOffers = useMemo(
+    () => (offers ?? []).filter((o) => compareIds.includes(o.id)),
+    [offers, compareIds],
+  );
+
+  useEffect(() => {
+    if (!compareOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setCompareOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [compareOpen]);
 
   if (offers === null) return <div className="py-10"><SkeletonList rows={5} /></div>;
 
@@ -282,6 +312,13 @@ export function OffersView() {
                     <div className="flex items-center gap-2 flex-wrap">
                       {days !== null && o.decision === "pending" && <DeadlineChip days={days} />}
                       <div className="ml-auto flex items-center gap-1.5">
+                        <Button size="sm" variant="outline"
+                          aria-pressed={compareIds.includes(o.id)}
+                          className={cn(compareIds.includes(o.id) && "border-primary/60 text-primary bg-primary/5")}
+                          onClick={() => toggleCompare(o)}>
+                          <GitCompareArrows size={13} className="mr-1" />
+                          {compareIds.includes(o.id) ? "Comparing" : "Compare"}
+                        </Button>
                         {o.decision !== "accepted" && (
                           <Button size="sm" disabled={busyId === o.id} onClick={() => setDecision(o, "accepted")}>
                             <Check size={13} className="mr-1" /> Accept
@@ -367,6 +404,29 @@ export function OffersView() {
             </p>
           </div>
         </>
+      )}
+
+      {/* floating compare bar */}
+      {compareIds.length > 0 && !compareOpen && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 animate-rise">
+          <div className="flex items-center gap-3 rounded-full border hairline bg-card pl-5 pr-2 py-2 card-shadow">
+            <span className="text-[12.5px] text-muted-foreground whitespace-nowrap">
+              <span className="font-semibold text-foreground tabular-nums">{compareIds.length}</span> selected
+              {compareIds.length === 1 && " — pick one more"}
+            </span>
+            <Button size="sm" disabled={compareIds.length < 2} onClick={() => setCompareOpen(true)}>
+              <GitCompareArrows size={13} className="mr-1.5" /> Compare side by side
+            </Button>
+            <Button size="sm" variant="ghost" aria-label="Clear comparison" className="px-2" onClick={() => setCompareIds([])}>
+              <X size={14} />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* head-to-head compare dialog */}
+      {compareOpen && compareOffers.length >= 2 && (
+        <CompareDialog offers={compareOffers} onClose={() => setCompareOpen(false)} go={go} />
       )}
 
       {/* add-offer dialog */}
@@ -503,6 +563,104 @@ export function OffersView() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ————— Head-to-head compare —————
+ * 2–3 offers the student picked themselves, every field on one table.
+ * Number rows highlight the best value with the same tint language as the
+ * static side-by-side table (primary = lowest cost, accent = largest award).
+ */
+function CompareDialog({ offers, onClose, go }: { offers: Offer[]; onClose: () => void; go: (view: any, params?: Record<string, string>) => void }) {
+  const rows: {
+    label: string;
+    get: (o: Offer) => string;
+    num?: { get: (o: Offer) => number; best: "min" | "max" };
+    sub?: (o: Offer) => string | null;
+  }[] = [
+    { label: "Status", get: (o) => DECISIONS.find((d) => d.id === o.decision)?.label ?? "Holding" },
+    { label: "Program", get: (o) => o.program, sub: (o) => `${o.degree} · ${o.intake}` },
+    { label: "Decide by", get: (o) => (o.decideBy ? fmtDate(o.decideBy) : "no date set"), sub: (o) => (o.decideBy ? `${daysUntil(o.decideBy)} days from now` : null) },
+    // tuition & living stay in the offer's own currency — never highlighted,
+    // because cross-currency "best" would be dishonest (the honesty rule).
+    { label: "Tuition / yr", get: (o) => fmtMoney(o.tuition, o.currency) },
+    { label: "Living / yr", get: (o) => fmtMoney(o.living, o.currency) },
+    {
+      label: "Scholarship",
+      get: (o) => (o.scholarshipAmount > 0 ? `−${fmtMoney(o.scholarshipAmount, o.currency)}` : "—"),
+      sub: (o) => (o.scholarshipAmount > 0 ? `${o.scholarshipName || "Award"} · ${o.scholarshipRenewable ? "renewable / yr" : "one-time"}` : null),
+      num: { get: (o) => Math.round(o.computed.grossYear1USD - o.computed.netYear1USD), best: "max" },
+    },
+    { label: "Net year 1 (USD)", get: (o) => fmtMoney(o.computed.netYear1USD), num: { get: (o) => o.computed.netYear1USD, best: "min" } },
+    { label: "4-year net (USD)", get: (o) => fmtMoney(o.computed.netFourYearUSD), num: { get: (o) => o.computed.netFourYearUSD, best: "min" } },
+    { label: "Visa funds to show", get: (o) => `≈ ${fmtMoney(o.computed.visaFundsUSD)}`, num: { get: (o) => o.computed.visaFundsUSD, best: "min" } },
+    { label: "Conditional", get: (o) => (o.conditional ? "yes — read the letter carefully" : "unconditional") },
+    { label: "Notes", get: (o) => (o.notes ? o.notes.split("\n")[0] : "—") },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Compare offers side by side" onClick={onClose}>
+      <div className="bg-card rounded-xl border hairline w-full max-w-4xl card-shadow animate-rise my-8" onClick={(e) => e.stopPropagation()}>
+        <div className="px-6 py-4 border-b hairline flex items-start justify-between gap-4">
+          <div>
+            <h3 className="font-display text-xl font-semibold">Head to head</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Tinted cells win the row — lowest cost or largest award, never a verdict on the school.
+            </p>
+          </div>
+          <Button size="sm" variant="ghost" aria-label="Close comparison" onClick={onClose} className="px-2"><X size={16} /></Button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px] table-editorial" style={{ minWidth: Math.max(560, 200 + offers.length * 190) }}>
+            <thead>
+              <tr className="border-b hairline">
+                <th className="text-left px-4 py-3 w-40 th-micro">Field</th>
+                {offers.map((o) => (
+                  <th key={o.id} className="text-left px-4 py-3 font-display font-semibold align-top">
+                    <button onClick={() => go("university", { id: o.universityId })} className="hover:text-primary transition-colors leading-tight">
+                      {o.university?.name ?? "Unknown university"}
+                    </button>
+                    <div className="text-[11px] font-sans font-normal text-muted-foreground mt-0.5">{o.university?.country}</div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y hairline">
+              {rows.map((row) => {
+                let best: number | null = null;
+                if (row.num) {
+                  const vals = offers.map(row.num.get);
+                  best = row.num.best === "min" ? Math.min(...vals) : Math.max(...vals);
+                }
+                const tie = row.num && best !== null && offers.map(row.num.get).every((v) => v === best);
+                return (
+                  <tr key={row.label} className="align-top">
+                    <td className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{row.label}</td>
+                    {offers.map((o, i) => {
+                      const wins = row.num && !tie && best !== null && row.num!.get(o) === best;
+                      return (
+                        <td key={o.id} className={cn("px-4 py-2.5",
+                          wins && (row.num!.best === "min" ? "bg-primary/[0.07] text-primary font-semibold" : "bg-accent/10 text-accent font-semibold"),
+                          row.num && "tabular-nums")}>
+                          <div>{row.get(o)}</div>
+                          {row.sub?.(o) && <div className="text-[11px] text-muted-foreground font-normal mt-0.5">{row.sub!(o)}</div>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="px-6 py-3.5 border-t hairline flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5"><AlertCircle size={11} /> FX conversions are approximations from the published rate table — confirm with each university's own invoice.</span>
+          <span className="inline-flex items-center gap-1.5"><ShieldCheck size={11} /> visa funds = the number a consulate wants to see, not what you'll spend.</span>
+        </div>
+      </div>
     </div>
   );
 }

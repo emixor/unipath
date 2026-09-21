@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtDate } from "@/lib/api";
 import { PageBanner, EmptyState } from "@/components/ui-extra";
@@ -8,10 +8,108 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Sparkles, Microscope, Gauge, PenTool, Mic2, Target, Route, Info, Bot, Cpu, FileLock2 } from "lucide-react";
+import { Sparkles, Microscope, Gauge, PenTool, Mic2, Target, Route, Info, Bot, Cpu, FileLock2, CheckCircle2, PenLine } from "lucide-react";
 import type { University } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type AiResult = any;
+
+/* ————————————————————————————————————————————————————————————————
+ * CoachNarrative — the model's free-form coaching text, rendered as
+ * structured blocks instead of a wall of italics. Understands the
+ * prompt shape ("Honest read / What works / What to revise" with
+ * "- Line n:" bullets) and degrades gracefully to prose paragraphs
+ * for anything else. Pure client-side parsing — no second model call.
+ * ————————————————————————————————————————————————————————————— */
+function parseNarrative(raw: string): { lead: string | null; works: string[]; revise: string[]; prose: string[] } {
+  const text = raw.replace(/\s+/g, " ").replace(/\*+/g, "").replace(/#{1,3}\s/g, "").trim();
+  // Locate section labels by index; everything between them belongs to the
+  // preceding section — index slicing, so no lossy rebuild / duplicated prose.
+  const findLabel = (label: string) => {
+    const i = text.search(new RegExp(label, "i"));
+    return i < 0 ? -1 : i;
+  };
+  const afterColon = (idx: number) => {
+    const c = text.indexOf(":", idx);
+    return c < 0 ? idx : c + 1;
+  };
+  const worksIdx = findLabel("What works\\s*:");
+  const reviseIdx = findLabel("What to revise\\s*:");
+  const leadIdx = findLabel("Honest read\\s*:");
+  const nextLabelAfter = (from: number) => {
+    const candidates = [worksIdx, reviseIdx].filter((i) => i > from);
+    return candidates.length ? Math.min(...candidates) : text.length;
+  };
+  const leadBody = leadIdx >= 0 ? text.slice(afterColon(leadIdx), nextLabelAfter(leadIdx)).trim() : null;
+  const worksBody = worksIdx >= 0 ? text.slice(afterColon(worksIdx), reviseIdx > worksIdx ? reviseIdx : text.length).trim() : null;
+  const reviseBody = reviseIdx >= 0 ? text.slice(afterColon(reviseIdx)).trim() : null;
+  const bullets = (body: string | null) =>
+    body
+      ? body
+          .split(/\s(?=-\s)|(?=Line \d+\s*:)/)
+          .map((b) => b.replace(/^[-•*–]\s*/, "").replace(/[-•*–]\s*$/, "").trim())
+          .filter((b) => b.length > 2)
+      : [];
+  const works = bullets(worksBody);
+  const revise = bullets(reviseBody);
+  // lead: the labeled honest read, or whatever came before the first label
+  const labeled = [leadIdx, worksIdx, reviseIdx].filter((i) => i >= 0);
+  const firstIdx = labeled.length ? Math.min(...labeled) : -1;
+  const prelude = leadIdx < 0 && firstIdx > 0 ? text.slice(0, firstIdx).trim() : null;
+  const lead = leadBody ?? (prelude && prelude.length > 8 ? prelude.replace(/^[-•*]\s*/, "") : null);
+  const structured = !!(lead || works.length || revise.length);
+  // Unparseable input degrades gracefully to plain prose.
+  return structured ? { lead, works, revise, prose: [] } : { lead: null, works: [], revise: [], prose: [text] };
+}
+
+function CoachNarrative({ text, className }: { text: string; className?: string }) {
+  const parsed = useMemo(() => parseNarrative(text), [text]);
+  if (!parsed.lead && !parsed.works.length && !parsed.revise.length && !parsed.prose.length) return null;
+  return (
+    <div className={cn("mt-4 space-y-3.5", className)} data-testid="coach-narrative">
+      {parsed.lead && (
+        <div className="border-l-2 border-accent pl-4 font-display italic text-[15px] leading-relaxed">
+          {parsed.lead}
+        </div>
+      )}
+      {parsed.works.length > 0 && (
+        <div className="rounded-lg border border-primary/20 bg-primary/[0.04] p-3.5">
+          <div className="flex items-center gap-1.5 mb-2 text-[11px] uppercase tracking-[0.14em] font-semibold text-primary">
+            <CheckCircle2 size={12} /> What works
+          </div>
+          <ul className="space-y-1.5 text-[13.5px] leading-relaxed">
+            {parsed.works.map((w, i) => (
+              <li key={i} className="flex gap-2"><span className="text-primary mt-0.5 shrink-0">✓</span><span>{w}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {parsed.revise.length > 0 && (
+        <div className="rounded-lg border border-accent/25 bg-accent/[0.05] p-3.5">
+          <div className="flex items-center gap-1.5 mb-2 text-[11px] uppercase tracking-[0.14em] font-semibold text-accent">
+            <PenLine size={12} /> What to revise
+          </div>
+          <ul className="space-y-2 text-[13.5px] leading-relaxed">
+            {parsed.revise.map((r, i) => {
+              const m = r.match(/^(Line\s*\d+)\s*[:–—-]\s*(.*)$/i);
+              return (
+                <li key={i} className="flex gap-2">
+                  <span className="text-accent mt-0.5 shrink-0">→</span>
+                  <span>
+                    {m ? (<><span className="font-semibold text-accent/90 mr-1.5">{m[1].replace(/\s+/, "\u00a0")}</span>{m[2]}</>) : r}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {parsed.prose.map((p, i) => (
+        <p key={i} className="text-[13.5px] text-foreground/80 leading-relaxed">{p}</p>
+      ))}
+    </div>
+  );
+}
 
 export function CounselorView() {
   const { user } = useApp();
@@ -289,7 +387,7 @@ function EssayTool() {
               <ul className="space-y-2 text-sm text-muted-foreground leading-relaxed">
                 {result.suggestions.map((s: string, i: number) => <li key={i} className="flex gap-2"><span className="text-accent">→</span>{s}</li>)}
               </ul>
-              {result.narrative && <div className="mt-4 border-l-2 border-accent pl-4 font-display italic text-[15px] leading-relaxed">{result.narrative}</div>}
+              {result.narrative && <CoachNarrative text={result.narrative} />}
             </div>
             <p className="text-[11px] text-muted-foreground px-1">
               {result.engine === "model"

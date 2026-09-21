@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { awardBadge, touchStreak } from "@/lib/server-utils";
+import { awardBadge, touchStreak, notify } from "@/lib/server-utils";
 
 export const runtime = "nodejs";
 
@@ -10,6 +10,11 @@ export const runtime = "nodejs";
  * Mood / energy / load on 1–5 scales + optional note. Insights are computed
  * from REAL signals (these check-ins + actual task counts) and always come
  * with a "what we measured" line, per UniPath's honesty rule.
+ *
+ * Consented rhythm sharing: a student MAY turn on moodSharing, which shares
+ * the last 7 days of mood/energy/load NUMBERS with their active pact
+ * partners. Notes are never shared. Consent is one toggle, revocable
+ * instantly, and the partner is told it was given by choice.
  */
 
 const dayKey = (d = new Date()) => {
@@ -18,6 +23,34 @@ const dayKey = (d = new Date()) => {
   return t.toISOString().slice(0, 10);
 };
 const daysAgoKey = (n: number) => dayKey(new Date(Date.now() - n * 86400000));
+
+async function sharedPartners(meId: string) {
+  // Partners I have an ACTIVE pact with who opted into mood sharing.
+  const pacts = await db.studyPact.findMany({
+    where: { active: true, OR: [{ initiatorId: meId }, { partnerId: meId }] },
+    select: { initiatorId: true, partnerId: true },
+  });
+  const otherIds = pacts.map((p) => (p.initiatorId === meId ? p.partnerId : p.initiatorId));
+  if (!otherIds.length) return [];
+  const others = await db.user.findMany({
+    where: { id: { in: otherIds }, moodSharing: true },
+    select: { id: true, name: true, avatarHue: true, country: true },
+  });
+  const weekAgo = daysAgoKey(6);
+  const trends = await db.wellbeingCheckIn.findMany({
+    where: { userId: { in: others.map((o) => o.id) }, day: { gte: weekAgo } },
+    orderBy: { day: "asc" },
+    select: { userId: true, day: true, mood: true, energy: true, load: true }, // never notes
+  });
+  return others.map((o) => ({
+    id: o.id,
+    name: o.name,
+    avatarHue: o.avatarHue,
+    country: o.country,
+    checkedInToday: trends.some((t) => t.userId === o.id && t.day === dayKey()),
+    trend: trends.filter((t) => t.userId === o.id).map(({ day, mood, energy, load }) => ({ day, mood, energy, load })),
+  }));
+}
 
 export type Insight = {
   kind: "pace" | "rebalance" | "rest" | "momentum" | "drift" | "note";
@@ -49,6 +82,7 @@ export async function GET(req: NextRequest) {
   ]);
 
   const insights = buildInsights({ checkIns, today, doneThisWeek, doneLastWeek, openTasks, overdue, dueNext7 });
+  const activePacts = await db.studyPact.count({ where: { active: true, OR: [{ initiatorId: user.id }, { partnerId: user.id }] } });
 
   return Response.json({
     today,
@@ -57,7 +91,32 @@ export async function GET(req: NextRequest) {
     totals: { count: await db.wellbeingCheckIn.count({ where: { userId: user.id } }) },
     workload: { doneThisWeek, doneLastWeek, openTasks, overdue, dueNext7 },
     insights,
+    sharing: { enabled: user.moodSharing },
+    partners: await sharedPartners(user.id),
+    pacts: activePacts,
   });
+}
+
+/** Toggle consent: share my 7-day rhythm (numbers only) with active pact partners. */
+export async function PATCH(req: NextRequest) {
+  const user = await currentUserFromRequest(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const b = await req.json().catch(() => ({}));
+  if (typeof b.moodSharing !== "boolean") return Response.json({ error: "moodSharing must be true or false" }, { status: 400 });
+  const enabled = b.moodSharing;
+  await db.user.update({ where: { id: user.id }, data: { moodSharing: enabled } });
+  if (enabled) {
+    // Only partners with an ACTIVE pact learn about it — and the copy says it was voluntary.
+    const pacts = await db.studyPact.findMany({
+      where: { active: true, OR: [{ initiatorId: user.id }, { partnerId: user.id }] },
+      select: { initiatorId: true, partnerId: true },
+    });
+    const otherIds = pacts.map((p) => (p.initiatorId === user.id ? p.partnerId : p.initiatorId));
+    for (const oid of otherIds) {
+      await notify(oid, "wellbeing", `${user.name} shared their weekly rhythm with you`, "A 7-day mood/energy/load trend, shared by choice. Notes are never included — and they can turn it off anytime.", "/wellbeing");
+    }
+  }
+  return Response.json({ ok: true, sharing: { enabled }, partners: await sharedPartners(user.id) });
 }
 
 export async function POST(req: NextRequest) {
@@ -102,6 +161,9 @@ export async function POST(req: NextRequest) {
     checkIns: checkIns.map((c) => ({ day: c.day, mood: c.mood, energy: c.energy, load: c.load, note: c.note })),
     workload: { doneThisWeek, doneLastWeek, openTasks, overdue, dueNext7 },
     insights,
+    sharing: { enabled: user.moodSharing },
+    partners: await sharedPartners(user.id),
+    pacts: await db.studyPact.count({ where: { active: true, OR: [{ initiatorId: user.id }, { partnerId: user.id }] } }),
   });
 }
 

@@ -323,3 +323,39 @@ textarea.font-serif::placeholder {
   font-style: italic;
   opacity: 0.55;
 }
+
+/* Editorial table headers — for hand-to-hand comparisons: tiny uppercase
+   letterspaced labels (opt in per-cell via .th-micro) so data rows read like
+   print tables while the offer names stay serif and human. */
+.table-editorial .th-micro {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.table-editorial td, .table-editorial th {
+  transition: background-color 150ms ease-out;
+}
+
+/* Native date inputs — the calendar glyph follows the ink, not the OS.
+   (The desk's decide-by field and every date input pick this up.) */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 150ms ease-out;
+}
+input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+.dark input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); }
+
+/* Consent surfaces — the sharing toggle reads slightly "earned", not default:
+   a faint primary wash behind the card when the switch is on (the border
+   comes from the component; this deepens it on hover for discoverability). */
+.consent-live { position: relative; overflow: hidden; }
+.consent-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 85% 0%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 60%);
+}

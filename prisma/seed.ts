@@ -281,6 +281,12 @@ async function main() {
     checkInsInitiator: JSON.stringify([dayKey(0), dayKey(1), dayKey(2)]),
     checkInsPartner: JSON.stringify([dayKey(0), dayKey(2)]),
   }});
+  // Consented rhythm sharing: both sides opted in, so each sees the other's
+  // 7-day mood/energy/load strip in the wellbeing hub. Notes are never shared.
+  await db.user.update({ where: { id: amara.id }, data: { moodSharing: true } });
+  await db.user.update({ where: { id: olumide.id }, data: { moodSharing: true } });
+  await db.notification.create({ data: { userId: olumide.id, kind: "wellbeing", title: "Amara Okafor shared their weekly rhythm with you", body: "A 7-day mood/energy/load trend, shared by choice. Notes are never included — and they can turn it off anytime.", ref: "/wellbeing" } });
+  await db.notification.create({ data: { userId: amara.id, kind: "wellbeing", title: "Olumide Adeyemi shared their weekly rhythm with you", body: "A 7-day mood/energy/load trend, shared by choice. Notes are never included — and they can turn it off anytime.", ref: "/wellbeing" } });
 
   // ——— Feed ———
   const now = Date.now();
@@ -517,6 +523,10 @@ NOTES
   ];
   for (const c of checkIns) {
     await db.wellbeingCheckIn.create({ data: { userId: amara.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: c.note } });
+  }
+  // Olumide's week (mood-shared with Amara via the pact): steadier rhythm, no notes.
+  for (const c of [{ off: 0, mood: 4, energy: 3, load: 3 }, { off: 1, mood: 4, energy: 4, load: 3 }, { off: 2, mood: 3, energy: 3, load: 4 }, { off: 4, mood: 5, energy: 4, load: 2 }, { off: 5, mood: 4, energy: 4, load: 3 }, { off: 6, mood: 4, energy: 3, load: 3 }]) {
+    await db.wellbeingCheckIn.create({ data: { userId: olumide.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: "" } });
   }
   await db.badge.create({ data: { userId: amara.id, code: "onboarded", earnedAt: new Date(now - 20 * day) } });
   await db.badge.create({ data: { userId: amara.id, code: "first-application", earnedAt: new Date(now - 9 * day) } });

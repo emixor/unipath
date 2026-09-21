@@ -3,17 +3,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api } from "@/lib/api";
-import { PageBanner, SectionHead, EmptyState, SkeletonList } from "@/components/ui-extra";
+import { PageBanner, SectionHead, EmptyState, SkeletonList, HueAvatar } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import {
   Sun, BatteryCharging, Layers, HeartPulse, NotebookPen, Scale, TrendingUp,
-  Wind, Compass, Info, CheckCircle2, ArrowRight,
+  Wind, Compass, Info, CheckCircle2, ArrowRight, EyeOff, Users, XCircle, Handshake,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type CheckIn = { day: string; mood: number; energy: number; load: number; note: string };
 type Insight = { kind: "pace" | "rebalance" | "rest" | "momentum" | "drift" | "note"; title: string; body: string; measured: string };
+type SharedPartner = {
+  id: string; name: string; avatarHue: number; country: string;
+  checkedInToday: boolean;
+  trend: { day: string; mood: number; energy: number; load: number }[];
+};
 type Wellbeing = {
   today: string;
   todays: CheckIn | null;
@@ -21,6 +27,9 @@ type Wellbeing = {
   totals: { count: number };
   workload: { doneThisWeek: number; doneLastWeek: number; openTasks: number; overdue: number; dueNext7: number };
   insights: Insight[];
+  sharing: { enabled: boolean };
+  partners: SharedPartner[];
+  pacts: number;
 };
 
 const SCALES = {
@@ -50,6 +59,27 @@ export function WellbeingView() {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<{ mood: number; energy: number; load: number; note: string }>({ mood: 0, energy: 0, load: 0, note: "" });
   const [saving, setSaving] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+
+  const toggleSharing = async (on: boolean) => {
+    if (!data) return;
+    setSharingBusy(true);
+    const prev = { sharing: data.sharing, partners: data.partners };
+    setData({ ...data, sharing: { enabled: on } }); // optimistic
+    try {
+      const r = await api<{ sharing: { enabled: boolean }; partners: SharedPartner[] }>("/api/wellbeing", { method: "PATCH", body: { moodSharing: on } });
+      setData((d) => (d ? { ...d, sharing: r.sharing, partners: r.partners } : d));
+      toast({
+        title: on ? "Rhythm shared with your pact partner" : "Sharing turned off",
+        body: on ? "Numbers only — notes never leave your account. Your partner knows it was by choice."
+                : "Your partner no longer sees your rhythm. Nothing was kept.",
+        variant: "success",
+      });
+    } catch (e: any) {
+      setData((d) => (d ? { ...d, ...prev } : d)); // rollback
+      toast({ title: e.message, variant: "error" });
+    } finally { setSharingBusy(false); }
+  };
 
   useEffect(() => {
     api<Wellbeing>("/api/wellbeing")
@@ -101,6 +131,8 @@ export function WellbeingView() {
     };
   }, [data, last14]);
 
+  const hasAnyPact = (data?.pacts ?? 0) > 0;
+
   if (loading) {
     return (
       <div className="py-8 space-y-6 animate-fadein">
@@ -127,7 +159,7 @@ export function WellbeingView() {
         </div>
       </PageBanner>
 
-      <div className="grid lg:grid-cols-[1.35fr_1fr] gap-8 items-start">
+      <div className="grid lg:grid-cols-[1.35fr_1fr] gap-8 items-start [&>*]:min-w-0">
         {/* ——— Today's check-in ——— */}
         <section className="rounded-xl border hairline bg-card p-6 card-shadow">
           <div className="flex items-baseline justify-between mb-1">
@@ -262,6 +294,58 @@ export function WellbeingView() {
         </section>
       </div>
 
+      {/* ——— Shared rhythms (explicit consent) ——— */}
+      <section className="mt-10">
+        <SectionHead kicker="Shared by choice" title="Rhythms you've let someone see" />
+        <div className="grid lg:grid-cols-[1fr_1.2fr] gap-5 items-start [&>*]:min-w-0">
+          {/* consent toggle */}
+          <div className={cn(
+            "rounded-xl border bg-card p-6 transition-colors",
+            data.sharing.enabled ? "border-primary/40 bg-primary/[0.04] consent-live" : "hairline",
+          )}>
+            <div className="flex items-start justify-between gap-5">
+              <div className="min-w-0">
+                <h3 className="font-display font-semibold text-[16px] leading-snug">
+                  Share my 7-day rhythm with my pact partner{data.partners.length === 1 ? "" : "s"}
+                </h3>
+                <p className="text-[13px] text-muted-foreground mt-2 leading-relaxed">
+                  They see the same mood/energy/load dots you do — numbers only. Your written notes are never included. They're told it was shared by choice, and you can switch it off here anytime.
+                </p>
+              </div>
+              <Switch checked={data.sharing.enabled} disabled={sharingBusy} onCheckedChange={toggleSharing} aria-label="Share my 7-day rhythm with pact partners" className="shrink-0 mt-1" />
+            </div>
+            <div className="mt-4 pt-3.5 border-t hairline flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5"><EyeOff size={11.5} /> notes stay private, always</span>
+              <span className="inline-flex items-center gap-1.5"><Users size={11.5} /> active pact partners only</span>
+              <span className="inline-flex items-center gap-1.5"><XCircle size={11.5} /> revoke anytime — nothing is kept</span>
+            </div>
+          </div>
+
+          {/* partner strips */}
+          {data.partners.length === 0 ? (
+            <div className="rounded-xl border hairline border-dashed bg-card/50 p-6 h-full flex flex-col justify-center">
+              <Handshake size={20} className="opacity-35 mb-3" />
+              <p className="text-[13.5px] text-muted-foreground leading-relaxed">
+                {hasAnyPact
+                  ? "Nobody has shared their rhythm with you yet — and you haven't turned yours on. Pacts check in daily; the rhythm strip is for the weeks when words are too much."
+                  : "Rhythm sharing lives inside study pacts. Start one from Discover People — then, if you both choose to, you'll see each other's week at a glance."}
+              </p>
+              {!hasAnyPact && (
+                <Button variant="outline" size="sm" className="mt-4 self-start" onClick={() => go("people")}>
+                  Find a pact partner <ArrowRight size={12} className="ml-1.5" />
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {data.partners.map((p) => (
+                <PartnerRhythmCard key={p.id} partner={p} today={data.today} />
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* ——— Insights ——— */}
       <section className="mt-10">
         <SectionHead kicker="Honest readings" title="What the record says" />
@@ -291,7 +375,7 @@ export function WellbeingView() {
       </section>
 
       {/* ——— Notes journal + workload ——— */}
-      <div className="grid lg:grid-cols-[1.35fr_1fr] gap-8 mt-10 items-start">
+      <div className="grid lg:grid-cols-[1.35fr_1fr] gap-8 mt-10 items-start [&>*]:min-w-0">
         <section>
           <SectionHead kicker="Journal" title="Lines you've left behind" />
           {data.checkIns.filter((c) => c.note).length === 0 ? (
@@ -339,6 +423,71 @@ export function WellbeingView() {
           </Button>
         </section>
       </div>
+    </div>
+  );
+}
+
+/* ————— Partner rhythm card —————
+ * The 7-day strip a pact partner shared by choice. Same visual language
+ * as the user's own 14-day rhythm, compacted; numbers only, never notes.
+ */
+function PartnerRhythmCard({ partner, today }: { partner: SharedPartner; today: string }) {
+  const days = useMemo(() => {
+    const cols: string[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today + "T12:00:00Z");
+      d.setUTCDate(d.getUTCDate() - i);
+      cols.push(d.toISOString().slice(0, 10));
+    }
+    return cols;
+  }, [today]);
+  const byDay = useMemo(() => new Map(partner.trend.map((t) => [t.day, t])), [partner.trend]);
+  const tint = (v: number, kind: "mood" | "energy" | "load") =>
+    kind === "mood" ? `color-mix(in oklab, var(--accent) ${22 + v * 15}%, transparent)`
+    : kind === "energy" ? `color-mix(in oklab, var(--primary) ${20 + v * 15}%, transparent)`
+    : `color-mix(in oklab, var(--foreground) ${9 + v * 14}%, transparent)`;
+
+  return (
+    <div className="rounded-xl border hairline bg-card p-5 animate-rise">
+      <div className="flex items-center gap-3 mb-4">
+        <HueAvatar name={partner.name} hue={partner.avatarHue} size={32} />
+        <div className="min-w-0">
+          <div className="text-sm font-medium truncate leading-tight">{partner.name}</div>
+          <div className={cn("text-[11px] mt-0.5", partner.checkedInToday ? "text-primary" : "text-muted-foreground")}>
+            {partner.checkedInToday ? "checked in today" : "no check-in today yet"}
+          </div>
+        </div>
+        <span className="ml-auto shrink-0 text-[9.5px] uppercase tracking-[0.14em] font-semibold text-muted-foreground border hairline rounded-full px-2 py-0.5">
+          shared by choice
+        </span>
+      </div>
+
+      <div className="flex gap-[6px] mb-1.5" aria-hidden="true">
+        <span className="w-11 shrink-0" />
+        {days.map((d) => (
+          <div key={d} className="flex-1 text-center text-[9px] uppercase tracking-wide text-muted-foreground">
+            {["S", "M", "T", "W", "T", "F", "S"][new Date(d + "T12:00:00Z").getDay()]}
+          </div>
+        ))}
+      </div>
+      {(["mood", "energy", "load"] as const).map((kind) => (
+        <div key={kind} className="flex items-center gap-[6px] mb-1">
+          <span className="w-11 shrink-0 text-[9px] uppercase tracking-wider text-muted-foreground">{kind}</span>
+          {days.map((d) => {
+            const v = byDay.get(d)?.[kind] ?? 0;
+            return (
+              <div key={d}
+                title={v ? `${d} — ${kind}: ${v}/5` : `${d} — no check-in`}
+                className={cn("flex-1 h-4 rounded-[4px] border", v === 0 && "hairline border-dashed opacity-60")}
+                style={v === 0 ? undefined : { backgroundColor: tint(v, kind), borderColor: "transparent" }} />
+            );
+          })}
+        </div>
+      ))}
+
+      <p className="text-[11px] text-muted-foreground mt-3 pt-2.5 border-t hairline leading-relaxed">
+        Numbers only — {partner.name.split(" ")[0]}'s notes are their own. If the strip looks heavy for days, ask how they're doing. That's what this is for.
+      </p>
     </div>
   );
 }

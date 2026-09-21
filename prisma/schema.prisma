@@ -39,6 +39,7 @@ model User {
   anonDefault      Boolean            @default(false)
   mentor           Boolean            @default(false) // offers mentorship
   slots            String             @default("[]") // JSON [{when, note}]
+  moodSharing      Boolean            @default(false) // consent: share 7-day mood/energy/load trend (never notes) with active pact partners
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
   sessions         Session[]
