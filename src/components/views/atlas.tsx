@@ -140,7 +140,7 @@ export function AtlasView() {
         ) : (
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
             {data?.universities.map((u) => (
-              <article key={u.id} className="group rounded-xl border hairline bg-card overflow-hidden hover:card-shadow transition-shadow flex flex-col">
+              <article key={u.id} className="group rounded-xl border hairline bg-card overflow-hidden hover:card-shadow transition-all motion-safe:hover:-translate-y-0.5 flex flex-col">
                 <button className="text-left" onClick={() => go("university", { id: u.id })} aria-label={`Open ${u.name}`}>
                   <div className="h-1.5" style={{ background: `hsl(${(u.name.length * 37) % 360}, 35%, 45%)` }} aria-hidden="true" />
                   <div className="p-5">

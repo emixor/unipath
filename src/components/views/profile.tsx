@@ -56,6 +56,7 @@ export function ProfileView() {
     { id: "tests", label: "Test scores" },
     { id: "goals", label: "Target countries & stage" },
     { id: "portfolio", label: "Portfolio" },
+    { id: "wellbeing", label: "Wellbeing pulse (shares 7-day averages with your counselor)" },
   ];
 
   return (

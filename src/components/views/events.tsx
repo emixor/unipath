@@ -74,7 +74,7 @@ export function EventsView() {
           {events.map((e) => {
             const full = e.going >= e.capacity;
             return (
-              <article key={e.id} className="rounded-xl border hairline bg-card overflow-hidden hover:card-shadow transition-shadow">
+              <article key={e.id} className="rounded-xl border hairline bg-card overflow-hidden hover:card-shadow transition-all motion-safe:hover:-translate-y-0.5">
                 <div className="flex">
                   <div className="w-20 shrink-0 text-center py-4 border-r hairline" style={{ background: `hsl(${e.hue}, 30%, 95%)` }}>
                     <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{new Date(e.startAt).toLocaleDateString("en-US", { month: "short" })}</div>

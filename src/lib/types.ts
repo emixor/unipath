@@ -1,8 +1,43 @@
 export type View =
   | "dashboard" | "atlas" | "university" | "compare" | "shortlist" | "scholarships"
   | "applications" | "documents" | "roadmap" | "counselor" | "portfolio" | "offers" | "wellbeing"
+  | "roster"
   | "community" | "stories" | "people" | "messages" | "events" | "wiki"
   | "tools" | "profile" | "settings";
+
+export type RosterStudent = {
+  linkId: string; flag: string; linkedAt: string;
+  student: {
+    id: string; name: string; avatarHue: number; country: string; city: string;
+    field: string; stage: string; level: string; verified: string;
+    grade: string; streak: number; lastActiveDay: string;
+  };
+  stats: {
+    apps: number; byStatus: Record<string, number>; submitted: number;
+    decisions: number; offers: number; docs: number; openTasks: number; overdueTasks: number;
+  };
+  nextDeadline: { university: string; program: string; deadline: string; days: number } | null;
+  signals: string[];
+  pulse: { days: number; mood: number; load: number; lastNote: string } | null;
+  applications: { id: string; university: string; program: string; status: string; decision: string; deadline: string | null }[];
+  notes: { id: string; body: string; pinned: boolean; createdAt: string }[];
+};
+
+export type RosterData = {
+  students: RosterStudent[];
+  suggestable: { id: string; name: string; avatarHue: number; country: string; field: string; stage: string }[];
+  summary: { students: number; appsInFlight: number; deadlinesSoon: number; flagged: number; totalOffers: number };
+};
+
+export type RoommateProfileT = {
+  id: string; universityId: string | null;
+  university: { id: string; name: string; country: string; city: string; slug: string } | null;
+  intake: string; budget: number; bio: string; active: boolean; updatedAt: string;
+  user: { id: string; name: string; avatarHue: number; country: string; city: string; field: string; verified: string };
+  prefs: { sleep: string; cleanliness: number; guests: string; smoking: boolean; noise: string; study: string };
+  match: { matches: number; total: number; aligned: string[]; differed: string[] } | null;
+  prefsVsMine: { label: string; mine: string; theirs: string; ok: boolean }[] | null;
+};
 
 export type PublicUser = {
   id: string; name: string; role: string; avatarHue: number; bio: string;

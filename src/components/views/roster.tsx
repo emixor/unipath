@@ -1,0 +1,429 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useApp } from "@/lib/store";
+import { api, fmtDate } from "@/lib/api";
+import { PageBanner, EmptyState, HueAvatar, SkeletonList, Stat, DeadlineChip } from "@/components/ui-extra";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import type { RosterData, RosterStudent } from "@/lib/types";
+import {
+  ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
+  UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
+} from "lucide-react";
+
+/**
+ * Counselor Desk — the caseload workspace (spec §3 counselor role).
+ * Every number is computed live from the student's real workspace; signals
+ * state why they fired; notes and flags are private to this counselor.
+ */
+
+const FLAGS: { id: string; label: string; chip: string; dot: string }[] = [
+  { id: "none", label: "No flag", chip: "bg-secondary text-secondary-foreground", dot: "bg-muted-foreground/40" },
+  { id: "watch", label: "Watch", chip: "bg-amber-500/12 text-amber-700 dark:text-amber-400", dot: "bg-amber-500" },
+  { id: "risk", label: "At risk", chip: "bg-destructive/10 text-destructive", dot: "bg-destructive" },
+  { id: "celebrate", label: "Celebrate", chip: "bg-primary/10 text-primary", dot: "bg-primary" },
+];
+
+const STATUS_COLORS: Record<string, string> = {
+  shortlisted: "bg-muted-foreground/30",
+  researching: "bg-muted-foreground/50",
+  progress: "bg-accent",
+  submitted: "bg-primary",
+  decision: "bg-foreground/70",
+};
+const STATUS_LABELS: Record<string, string> = {
+  shortlisted: "Shortlisted", researching: "Researching", progress: "In progress",
+  submitted: "Submitted", decision: "Decision",
+};
+
+function StatusBar({ byStatus, total }: { byStatus: Record<string, number>; total: number }) {
+  if (!total) return <div className="h-1.5 rounded-full bg-secondary w-full" aria-hidden="true" />;
+  const order = ["shortlisted", "researching", "progress", "submitted", "decision"];
+  return (
+    <div className="flex h-1.5 rounded-full overflow-hidden bg-secondary" role="img"
+      aria-label={order.filter((s) => byStatus[s]).map((s) => `${byStatus[s]} ${STATUS_LABELS[s]}`).join(", ") || "no applications"}>
+      {order.map((s) => byStatus[s] ? (
+        <span key={s} className={cn(STATUS_COLORS[s], "h-full")} style={{ width: `${(byStatus[s] / total) * 100}%` }}
+          title={`${byStatus[s]} ${STATUS_LABELS[s]}`} />
+      ) : null)}
+    </div>
+  );
+}
+
+function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
+  const moodWord = pulse.mood >= 4 ? "steady-bright" : pulse.mood >= 2.5 ? "level" : "heavy";
+  const loadWord = pulse.load >= 4 ? "loaded" : pulse.load >= 2.5 ? "steady" : "light";
+  return (
+    <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground" title={`${pulse.days} check-ins in the last 7 days${pulse.lastNote ? ` — latest note: “${pulse.lastNote}”` : ""}`}>
+      <HeartPulse size={13} className="text-accent shrink-0" aria-hidden="true" />
+      <span>7-day pulse: mood <b className="text-foreground font-semibold tabular-nums">{pulse.mood}</b>/5 ({moodWord}), load <b className="text-foreground font-semibold tabular-nums">{pulse.load}</b>/5 ({loadWord})</span>
+    </div>
+  );
+}
+
+function StudentCard({ s, onFlag, onNote, expanded, onToggle }: {
+  s: RosterStudent; onFlag: (flag: string) => void; onNote: () => void; expanded: boolean; onToggle: () => void;
+}) {
+  const flag = FLAGS.find((f) => f.id === s.flag) ?? FLAGS[0];
+  return (
+    <div className={cn(
+      "border hairline rounded-xl bg-card overflow-hidden transition-all hover:card-shadow motion-safe:hover:-translate-y-0.5",
+      s.flag === "risk" && "border-destructive/30",
+      s.flag === "celebrate" && "border-primary/35",
+    )}>
+      {/* header */}
+      <button onClick={onToggle} aria-expanded={expanded}
+        className="w-full text-left p-4 flex items-start gap-3 hover:bg-secondary/30 transition-colors">
+        <HueAvatar name={s.student.name} hue={s.student.avatarHue} size={42} verified={s.student.verified} />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-display font-semibold text-[15px] leading-tight">{s.student.name}</span>
+            <span className={cn("inline-flex items-center gap-1 text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full", flag.chip)}>
+              <span className={cn("w-1.5 h-1.5 rounded-full", flag.dot)} aria-hidden="true" />{flag.label}
+            </span>
+          </div>
+          <div className="text-[12px] text-muted-foreground mt-0.5 truncate">
+            {s.student.field || "Field undecided"} · {s.student.country}
+            {s.student.grade ? ` · ${s.student.grade}` : ""} · {s.student.stage || "exploring"}
+          </div>
+          <div className="mt-2.5">
+            <StatusBar byStatus={s.stats.byStatus} total={s.stats.apps} />
+          </div>
+        </div>
+        <div className="text-right shrink-0 hidden sm:block">
+          <div className="font-display text-xl font-semibold leading-none tabular-nums">{s.stats.apps}</div>
+          <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">apps</div>
+        </div>
+        <ChevronDown size={16} className={cn("text-muted-foreground shrink-0 transition-transform mt-1.5", expanded && "rotate-180")} aria-hidden="true" />
+      </button>
+
+      {/* measured rail */}
+      <div className="px-4 pb-3 grid grid-cols-2 md:grid-cols-4 gap-2.5 text-[11.5px]">
+        <div className="flex items-center gap-1.5 min-w-0" title="Next deadline (live from their Command Center)">
+          <CalendarDays size={13} className="text-accent shrink-0" aria-hidden="true" />
+          {s.nextDeadline ? (
+            <span className="truncate">next: {s.nextDeadline.university.length > 22 ? s.nextDeadline.university.slice(0, 22) + "…" : s.nextDeadline.university} · <b className="tabular-nums">{s.nextDeadline.days}d</b></span>
+          ) : <span className="text-muted-foreground">no deadlines set</span>}
+        </div>
+        <div className="flex items-center gap-1.5" title="Open tasks / overdue">
+          <ListTodo size={13} className="text-primary shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{s.stats.openTasks} open{s.stats.overdueTasks ? `, ${s.stats.overdueTasks} overdue` : ""}</span>
+        </div>
+        <div className="flex items-center gap-1.5" title="Documents in their vault (count only — contents stay encrypted to them)">
+          <FileLock2 size={13} className="text-primary shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{s.stats.docs} doc{s.stats.docs === 1 ? "" : "s"}</span>
+        </div>
+        <div className="flex items-center gap-1.5" title="Offers on their Decision Desk">
+          <Sparkle size={13} className="text-accent shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{s.stats.offers} offer{s.stats.offers === 1 ? "" : "s"}</span>
+        </div>
+      </div>
+
+      {/* signals — each states why it fired */}
+      {s.signals.length > 0 && (
+        <div className="px-4 pb-3 space-y-1">
+          {s.signals.map((sig, i) => (
+            <div key={i} className="flex items-start gap-1.5 text-[11.5px] text-amber-700 dark:text-amber-400">
+              <Flag size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>Measured: {sig}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {s.pulse && <div className="px-4 pb-3"><PulseDots pulse={s.pulse} /></div>}
+
+      {expanded && (
+        <div className="border-t hairline px-4 py-3.5 space-y-3 bg-secondary/20 animate-fadein">
+          {/* applications */}
+          {s.applications.length > 0 ? (
+            <div>
+              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Applications, live from their Command Center</div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto grabbing-scroll pr-1">
+                {s.applications.map((a) => {
+                  const days = a.deadline ? Math.ceil((+new Date(a.deadline) - Date.now()) / 86400000) : null;
+                  return (
+                    <div key={a.id} className="flex items-center gap-2 text-[12.5px] bg-card border hairline rounded-lg px-2.5 py-1.5">
+                      <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", STATUS_COLORS[a.status] ?? "bg-muted-foreground/40")} title={STATUS_LABELS[a.status] ?? a.status} aria-hidden="true" />
+                      <span className="font-medium truncate">{a.university}</span>
+                      <span className="text-muted-foreground truncate hidden md:inline">· {a.program}</span>
+                      <span className="ml-auto flex items-center gap-2 shrink-0">
+                        {a.decision !== "none" && <span className="text-[10.5px] font-semibold text-primary uppercase tracking-wide">{a.decision}</span>}
+                        {days != null && <DeadlineChip days={days} />}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="text-[12.5px] text-muted-foreground">No applications yet — a good first conversation topic.</div>
+          )}
+
+          {/* notes */}
+          <div>
+            <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold mb-2">Your session notes · private to you</div>
+            {s.notes.length === 0 ? (
+              <p className="text-[12.5px] text-muted-foreground mb-2">No notes yet. Meeting notes, agreed next steps, context for next time.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto grabbing-scroll pr-1">
+                {s.notes.map((n) => (
+                  <div key={n.id} className={cn("text-[12.5px] border hairline rounded-lg px-2.5 py-2 leading-relaxed bg-card", n.pinned && "border-accent/40")}>
+                    <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mb-0.5">
+                      {n.pinned && <><Pin size={10} className="text-accent" aria-hidden="true" /><span className="text-accent font-semibold uppercase tracking-wide">pinned</span> ·</>}
+                      <span>{fmtDate(n.createdAt, true)}</span>
+                    </div>
+                    {n.body}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* actions */}
+      <div className="border-t hairline px-4 py-2.5 flex items-center gap-2 flex-wrap">
+        <Select value={s.flag} onValueChange={onFlag}>
+          <SelectTrigger size="sm" className="h-8 w-[132px] text-[12px]" aria-label={`Flag for ${s.student.name}`}>
+            <Flag size={12} className="text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>{FLAGS.map((f) => <SelectItem key={f.id} value={f.id}>{f.label}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onNote}>
+          <StickyNote size={13} /> Note
+        </Button>
+        <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={onToggle} aria-expanded={expanded}>
+          {expanded ? "Collapse" : "Details"}
+          <ChevronDown size={13} className={cn("transition-transform", expanded && "rotate-180")} />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function RosterView() {
+  const { toast, go } = useApp();
+  const [data, setData] = useState<RosterData | null>(null);
+  const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [flagFilter, setFlagFilter] = useState("all");
+
+  // note dialog
+  const [noteFor, setNoteFor] = useState<RosterStudent | null>(null);
+  const [noteBody, setNoteBody] = useState("");
+  const [notePinned, setNotePinned] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+
+  // add student dialog
+  const [addOpen, setAddOpen] = useState(false);
+  const [addQ, setAddQ] = useState("");
+
+  const load = () => api<RosterData>("/api/roster")
+    .then((r) => { setData(r); setError(""); })
+    .catch((e: any) => setError(e?.message ?? "Could not load your caseload"));
+  useEffect(() => { load(); }, []);
+
+  const filtered = useMemo(() => {
+    if (!data) return [];
+    let list = data.students;
+    if (flagFilter !== "all") list = list.filter((s) => s.flag === flagFilter);
+    if (q.trim()) {
+      const t = q.toLowerCase();
+      list = list.filter((s) =>
+        s.student.name.toLowerCase().includes(t) ||
+        s.student.country.toLowerCase().includes(t) ||
+        s.student.field.toLowerCase().includes(t));
+    }
+    // Flagged first, then next deadline, then name — triage order.
+    const rank: Record<string, number> = { risk: 0, watch: 1, none: 2, celebrate: 3 };
+    return [...list].sort((a, b) =>
+      (rank[a.flag] - rank[b.flag]) ||
+      ((a.nextDeadline?.days ?? 999) - (b.nextDeadline?.days ?? 999)) ||
+      a.student.name.localeCompare(b.student.name));
+  }, [data, q, flagFilter]);
+
+  const suggestable = useMemo(() => {
+    if (!data || !addQ.trim()) return data?.suggestable ?? [];
+    const t = addQ.toLowerCase();
+    return data.suggestable.filter((p) => p.name.toLowerCase().includes(t) || p.country.toLowerCase().includes(t) || p.field.toLowerCase().includes(t));
+  }, [data, addQ]);
+
+  const setFlag = async (s: RosterStudent, flag: string) => {
+    setData((d) => d ? { ...d, students: d.students.map((x) => (x.linkId === s.linkId ? { ...x, flag } : x)) } : d);
+    try {
+      await api("/api/roster", { method: "POST", body: { action: "flag", studentId: s.student.id, flag } });
+      if (flag === "celebrate") toast({ title: `Celebrating ${s.student.name}`, body: "Deserved. Say it to their face too.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not set flag", body: e.message, variant: "error" });
+      load();
+    }
+  };
+
+  const saveNote = async () => {
+    if (!noteFor || !noteBody.trim()) return;
+    setSavingNote(true);
+    try {
+      await api("/api/roster", { method: "POST", body: { action: "note", studentId: noteFor.student.id, body: noteBody, pinned: notePinned } });
+      setNoteFor(null); setNoteBody(""); setNotePinned(false);
+      await load();
+      toast({ title: "Note saved", body: "Only you can read your notes — students never see this panel.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not save note", body: e.message, variant: "error" });
+    } finally { setSavingNote(false); }
+  };
+
+  const addStudent = async (id: string, name: string) => {
+    try {
+      await api("/api/roster", { method: "POST", body: { action: "link", studentId: id } });
+      await load();
+      toast({ title: `${name} added to your caseload`, body: "Their stats fill in as they use UniPath.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not add student", body: e.message, variant: "error" });
+    }
+  };
+
+  if (error) {
+    return (
+      <div className="py-8">
+        <PageBanner kicker="Path · Counselor desk" title="Your caseload" lede="A quiet workspace for guiding students." />
+        <EmptyState icon={ClipboardList} title="This desk is for counselor accounts"
+          body={error} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="py-8 animate-fadein">
+      <PageBanner kicker="Desk · Counselor workspace" title="Every caseload is a small classroom."
+        lede="Live stats from each student's real workspace — deadlines, tasks, documents, offers. Flags and notes are yours alone; students never see them.">
+        <div className="flex items-center gap-2 mt-4">
+          <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add student</Button>
+          <Button size="sm" variant="ghost" onClick={() => go("messages")}><MessageCircle size={14} /> Message a student</Button>
+          <Button size="sm" variant="ghost" onClick={() => window.print()} className="hidden lg:inline-flex">
+            <Printer size={14} /> Print caseload digest
+          </Button>
+        </div>
+      </PageBanner>
+
+      {!data ? (
+        <div className="space-y-3"><SkeletonList rows={5} /></div>
+      ) : (
+        <>
+          {/* summary rail */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-x-8 gap-y-4 border hairline rounded-xl bg-card px-5 py-4 mb-6">
+            <Stat value={data.summary.students} label="students" />
+            <Stat value={data.summary.appsInFlight} label="apps in flight" />
+            <Stat value={data.summary.deadlinesSoon} label="deadlines ≤ 14 d" accent={data.summary.deadlinesSoon > 0} />
+            <Stat value={data.summary.flagged} label="flagged" accent={data.summary.flagged > 0} />
+            <Stat value={data.summary.totalOffers} label="offers on desks" />
+          </div>
+
+          {/* filters */}
+          <div className="flex flex-wrap items-center gap-3 mb-5">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your caseload…" className="pl-9 h-10" aria-label="Search caseload" />
+            </div>
+            <Select value={flagFilter} onValueChange={setFlagFilter}>
+              <SelectTrigger className="h-10 w-[170px]" aria-label="Filter by flag"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All students</SelectItem>
+                {FLAGS.slice(1).map((f) => <SelectItem key={f.id} value={f.id}>{f.label} only</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <span className="text-[12px] text-muted-foreground ml-auto tabular-nums">{filtered.length} of {data.students.length} shown</span>
+          </div>
+
+          {/* student cards */}
+          {data.students.length === 0 ? (
+            <EmptyState icon={Inbox} title="Your desk is waiting for its first student"
+              body="Add students you advise. Their deadlines, tasks and documents count in — always live from their own workspace, never a copy."
+              action={<Button onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add your first student</Button>} />
+          ) : filtered.length === 0 ? (
+            <EmptyState compact icon={Search} title="Nobody matches that filter" body="Try a different flag or clear the search." />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2 items-start">
+              {filtered.map((s) => (
+                <StudentCard key={s.linkId} s={s}
+                  expanded={expanded === s.linkId}
+                  onToggle={() => setExpanded(expanded === s.linkId ? null : s.linkId)}
+                  onFlag={(flag) => setFlag(s, flag)}
+                  onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
+                />
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11.5px] text-muted-foreground mt-6 max-w-2xl leading-relaxed">
+            Privacy model: you see counts and dates, never document contents or private notes. Wellbeing pulse appears only
+            for students who use the check-in themselves and haven't marked wellbeing private in their settings, averaged
+            over seven days. Signals are computed by explicit rules and always state why they fired — nothing here is a
+            hidden score.
+          </p>
+        </>
+      )}
+
+      {/* note dialog */}
+      <Dialog open={!!noteFor} onOpenChange={(o) => !o && setNoteFor(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display">Session note — {noteFor?.student.name}</DialogTitle>
+            <DialogDescription>Private to you. Students and other counselors never see these.</DialogDescription>
+          </DialogHeader>
+          <Textarea value={noteBody} onChange={(e) => setNoteBody(e.target.value)} rows={5}
+            placeholder="What did you agree on? What should future-you remember before the next session?" aria-label="Note body" />
+          <label className="flex items-center gap-2 text-[13px] text-muted-foreground cursor-pointer">
+            <input type="checkbox" checked={notePinned} onChange={(e) => setNotePinned(e.target.checked)}
+              className="accent-[hsl(var(--primary))] w-4 h-4" />
+            Pin to the top of their notes
+          </label>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setNoteFor(null)}>Cancel</Button>
+            <Button onClick={saveNote} disabled={!noteBody.trim() || savingNote}>
+              {savingNote ? "Saving…" : "Save note"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* add student dialog */}
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display">Add a student to your caseload</DialogTitle>
+            <DialogDescription>They'll get a gentle notification. You'll only ever see counts and dates — never their vault contents.</DialogDescription>
+          </DialogHeader>
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input value={addQ} onChange={(e) => setAddQ(e.target.value)} placeholder="Search by name, country or field…" className="pl-9" aria-label="Search students" />
+          </div>
+          <div className="max-h-72 overflow-y-auto grabbing-scroll divide-y hairline -mx-2">
+            {suggestable.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground px-2 py-6 text-center">No matches. Students appear here once they join UniPath.</p>
+            ) : suggestable.map((p) => (
+              <div key={p.id} className="flex items-center gap-3 px-2 py-2.5">
+                <HueAvatar name={p.name} hue={p.avatarHue} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium truncate">{p.name}</div>
+                  <div className="text-[11.5px] text-muted-foreground truncate">{p.field || "Undecided"} · {p.country} · {p.stage || "exploring"}</div>
+                </div>
+                <Button size="sm" variant="secondary" className="h-8" onClick={() => { addStudent(p.id, p.name); setAddOpen(false); }}>
+                  <UserPlus size={13} /> Add
+                </Button>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

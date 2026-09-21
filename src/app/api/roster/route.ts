@@ -1,0 +1,234 @@
+import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
+import { currentUserFromRequest } from "@/lib/session";
+import { parse } from "@/lib/server-utils";
+
+export const runtime = "nodejs";
+
+/**
+ * Counselor desk — caseload workspace for counselor / advisor / admin roles.
+ * Stats are computed live from real student data. Notes and flags are private
+ * to the counselor. Wellbeing pulse is shown only when the student has
+ * check-ins at all (and we never invent values).
+ */
+const DAY = 86400000;
+
+async function me(req: NextRequest) { return currentUserFromRequest(req); }
+
+const isCounselor = (role: string) => role === "counselor" || role === "admin";
+
+function gradeSummary(gradesRaw: string) {
+  const g = parse<{ system?: string; value?: number; max?: number }>(gradesRaw, {});
+  if (!g.system || g.value == null) return "";
+  const names: Record<string, string> = {
+    us: "GPA", pct: "%", ib: "IB", alevel: "A-Level", abitur: "Abitur",
+    bac: "Bac", cgpa10: "CGPA", gaokao: "Gaokao",
+  };
+  return `${g.value}${g.system === "pct" ? "%" : ""}/${g.max ?? ""} ${names[g.system] ?? g.system}`;
+}
+
+export async function GET(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  if (!isCounselor(user.role)) return Response.json({ error: "Counselor desk is for counselor or admin roles" }, { status: 403 });
+
+  const links = await db.rosterLink.findMany({
+    where: { counselorId: user.id },
+    include: {
+      student: { select: { id: true, name: true, avatarHue: true, country: true, city: true, field: true, stage: true, targetLevel: true, grades: true, streakCount: true, lastActiveDay: true, visibility: true, verified: true } },
+      notes: { orderBy: { createdAt: "desc" } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const studentIds = links.map((l) => l.studentId);
+  const [apps, tasks, docs, checkIns] = await Promise.all([
+    db.application.findMany({
+      where: { userId: { in: studentIds } },
+      include: { university: { select: { id: true, name: true, country: true, slug: true } } },
+      orderBy: { deadline: "asc" },
+    }),
+    db.task.findMany({ where: { userId: { in: studentIds } }, orderBy: { due: "asc" } }),
+    db.vaultDoc.findMany({ where: { userId: { in: studentIds } }, select: { userId: true, kind: true } }),
+    db.wellbeingCheckIn.findMany({ where: { userId: { in: studentIds }, day: { gte: new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10) } }, orderBy: { day: "desc" } }),
+  ]);
+
+  const students = links.map((link) => {
+    const s = link.student;
+    const myApps = apps.filter((a) => a.userId === s.id);
+    const myTasks = tasks.filter((t) => t.userId === s.id);
+    const myDocs = docs.filter((d) => d.userId === s.id);
+    const myChecks = checkIns.filter((c) => c.userId === s.id);
+
+    const upcoming = myApps
+      .filter((a) => a.deadline && a.status !== "decision")
+      .sort((a, b) => +new Date(a.deadline!) - +new Date(b.deadline!));
+    const nextDeadline = upcoming[0]
+      ? {
+          university: upcoming[0].university.name,
+          program: upcoming[0].program,
+          deadline: upcoming[0].deadline!.toISOString(),
+          days: Math.ceil((upcoming[0].deadline!.getTime() - Date.now()) / DAY),
+        }
+      : null;
+
+    const open = myTasks.filter((t) => !t.done);
+    const overdue = open.filter((t) => t.due && t.due.getTime() < Date.now());
+
+    // Honest, rule-based attention signals — each states why it fired.
+    const signals: string[] = [];
+    if (overdue.length) signals.push(`${overdue.length} overdue task${overdue.length > 1 ? "s" : ""}`);
+    if (nextDeadline && nextDeadline.days <= 7) signals.push(`deadline in ${nextDeadline.days} days — application not submitted yet`);
+    if (open.length >= 8) signals.push(`${open.length} open tasks — heaviest load in your caseload`);
+    const idleDays = s.lastActiveDay ? Math.floor((Date.now() - new Date(s.lastActiveDay + "T12:00:00Z").getTime()) / DAY) : null;
+    if (idleDays != null && idleDays >= 4) signals.push(`away for ${idleDays} days`);
+
+    const byStatus: Record<string, number> = {};
+    for (const a of myApps) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
+
+    // Wellbeing pulse: 7-day averages, only if the student has check-ins AND
+    // their per-section visibility doesn't mark wellbeing private.
+    const vis = parse<Record<string, string>>(s.visibility, {});
+    const wellbeingShared = vis.wellbeing !== "private";
+    const pulse = wellbeingShared && myChecks.length
+      ? {
+          days: myChecks.length,
+          mood: +(myChecks.reduce((x, c) => x + c.mood, 0) / myChecks.length).toFixed(1),
+          load: +(myChecks.reduce((x, c) => x + c.load, 0) / myChecks.length).toFixed(1),
+          lastNote: myChecks[0].note ?? "",
+        }
+      : null;
+
+    return {
+      linkId: link.id,
+      flag: link.flag,
+      linkedAt: link.createdAt,
+      student: {
+        id: s.id, name: s.name, avatarHue: s.avatarHue, country: s.country, city: s.city,
+        field: s.field, stage: s.stage, level: s.targetLevel, verified: s.verified,
+        grade: gradeSummary(s.grades), streak: s.streakCount, lastActiveDay: s.lastActiveDay,
+      },
+      stats: {
+        apps: myApps.length,
+        byStatus,
+        submitted: myApps.filter((a) => a.status === "submitted" || a.status === "decision").length,
+        decisions: myApps.filter((a) => a.decision !== "none").length,
+        offers: myApps.filter((a) => a.decision === "offer").length,
+        docs: myDocs.length,
+        openTasks: open.length,
+        overdueTasks: overdue.length,
+      },
+      nextDeadline,
+      signals,
+      pulse,
+      applications: myApps.map((a) => ({
+        id: a.id, university: a.university.name, program: a.program, status: a.status,
+        decision: a.decision, deadline: a.deadline?.toISOString() ?? null,
+      })),
+      notes: link.notes.map((n) => ({ id: n.id, body: n.body, pinned: n.pinned, createdAt: n.createdAt })),
+    };
+  });
+
+  // Suggestable students: everyone with a student-ish role not yet on the desk.
+  const suggestable = await db.user.findMany({
+    where: { id: { notIn: [...studentIds, user.id] }, role: { in: ["student", "alumni"] } },
+    select: { id: true, name: true, avatarHue: true, country: true, field: true, stage: true },
+    orderBy: { name: "asc" },
+    take: 12,
+  });
+
+  const deadlinesSoon = students.filter((s) => s.nextDeadline && s.nextDeadline.days >= 0 && s.nextDeadline.days <= 14).length;
+  const flagged = students.filter((s) => s.flag === "watch" || s.flag === "risk").length;
+  return Response.json({
+    students,
+    suggestable,
+    summary: {
+      students: students.length,
+      appsInFlight: students.reduce((n, s) => n + s.stats.apps - s.stats.submitted, 0),
+      deadlinesSoon,
+      flagged,
+      totalOffers: students.reduce((n, s) => n + s.stats.offers, 0),
+    },
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  if (!isCounselor(user.role)) return Response.json({ error: "Counselor desk is for counselor or admin roles" }, { status: 403 });
+  const b = await req.json().catch(() => ({}));
+
+  if (b.action === "link") {
+    if (!b.studentId) return Response.json({ error: "Missing studentId" }, { status: 400 });
+    const student = await db.user.findUnique({ where: { id: b.studentId } });
+    if (!student) return Response.json({ error: "Student not found" }, { status: 400 });
+    const link = await db.rosterLink.upsert({
+      where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } },
+      create: { counselorId: user.id, studentId: b.studentId },
+      update: {},
+      include: { student: { select: { id: true, name: true, avatarHue: true } } },
+    });
+    await db.notification.create({
+      data: { userId: student.id, kind: "system", title: "You have a new counselor on UniPath", body: `${user.name} added you to their caseload.`, ref: "dashboard" },
+    });
+    return Response.json({ link: { id: link.id, flag: link.flag, student: link.student } }, { status: 201 });
+  }
+
+  if (b.action === "note") {
+    if (!b.studentId || !b.body?.trim()) return Response.json({ error: "Note needs a student and a body" }, { status: 400 });
+    let link = await db.rosterLink.findUnique({ where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } } });
+    if (!link) link = await db.rosterLink.create({ data: { counselorId: user.id, studentId: b.studentId } });
+    const note = await db.counselorNote.create({ data: { linkId: link.id, body: b.body.trim().slice(0, 4000), pinned: !!b.pinned } });
+    return Response.json({ note: { id: note.id, body: note.body, pinned: note.pinned, createdAt: note.createdAt } }, { status: 201 });
+  }
+
+  if (b.action === "flag") {
+    if (!b.studentId || !["none", "watch", "risk", "celebrate"].includes(b.flag)) return Response.json({ error: "Flag must be none | watch | risk | celebrate" }, { status: 400 });
+    let link = await db.rosterLink.findUnique({ where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } } });
+    if (!link) link = await db.rosterLink.create({ data: { counselorId: user.id, studentId: b.studentId } });
+    const updated = await db.rosterLink.update({ where: { id: link.id }, data: { flag: b.flag } });
+    return Response.json({ link: { id: updated.id, flag: updated.flag } });
+  }
+
+  return Response.json({ error: "Unknown action — use link | note | flag" }, { status: 400 });
+}
+
+export async function PATCH(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  const b = await req.json().catch(() => ({}));
+  if (b.noteId) {
+    const note = await db.counselorNote.findUnique({ where: { id: b.noteId }, include: { link: true } });
+    if (!note || note.link.counselorId !== user.id) return Response.json({ error: "Note not found" }, { status: 404 });
+    const updated = await db.counselorNote.update({
+      where: { id: b.noteId },
+      data: {
+        pinned: b.pinned !== undefined ? !!b.pinned : note.pinned,
+        body: typeof b.body === "string" && b.body.trim() ? b.body.trim().slice(0, 4000) : note.body,
+      },
+    });
+    return Response.json({ note: { id: updated.id, body: updated.body, pinned: updated.pinned, createdAt: updated.createdAt } });
+  }
+  return Response.json({ error: "Missing noteId" }, { status: 400 });
+}
+
+export async function DELETE(req: NextRequest) {
+  const user = await me(req);
+  if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  const b = await req.json().catch(() => ({}));
+  if (b.noteId) {
+    const note = await db.counselorNote.findUnique({ where: { id: b.noteId }, include: { link: true } });
+    if (!note || note.link.counselorId !== user.id) return Response.json({ error: "Note not found" }, { status: 404 });
+    await db.counselorNote.delete({ where: { id: b.noteId } });
+    return Response.json({ ok: true });
+  }
+  if (b.studentId) {
+    const link = await db.rosterLink.findUnique({ where: { counselorId_studentId: { counselorId: user.id, studentId: b.studentId } } });
+    if (!link) return Response.json({ error: "Student not on your desk" }, { status: 404 });
+    await db.rosterLink.delete({ where: { id: link.id } });
+    return Response.json({ ok: true });
+  }
+  return Response.json({ error: "Missing noteId or studentId" }, { status: 400 });
+}

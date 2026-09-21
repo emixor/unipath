@@ -13,6 +13,7 @@ const DEMOS = [
   { email: "amara@unipath.demo", name: "Amara Okafor", note: "Full journey — applications, roadmap, stories", hue: 24 },
   { email: "yusuf@unipath.demo", name: "Yusuf Rahimov", note: "New member, mid-onboarding journey", hue: 200 },
   { email: "fatima@unipath.demo", name: "Fatima Al-Rashid", note: "Alumni mentor — essay reviews", hue: 45 },
+  { email: "sophie@unipath.demo", name: "Sophie Laurent", note: "Counselor — caseload desk with 7 students", hue: 260 },
 ];
 
 export function Landing() {

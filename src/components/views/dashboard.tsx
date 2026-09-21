@@ -20,6 +20,7 @@ type Dash = {
   feed: { id: string; content: string; createdAt: string; isStory: boolean; likeCount: number; commentCount: number; author: { id: string; name: string; avatarHue: number; verified: string; role: string; country: string }; anonymous: boolean }[];
   activity: { day: string; points: number }[];
   wellbeing: { today: { mood: number; energy: number; load: number; note: string } | null; last4: { day: string; mood: number; energy: number; load: number }[]; nudge: { days: number } | null };
+  roster: { students: number; deadlinesSoon: number; flagged: number; notes: number; next: { name: string; university: string; days: number }[] } | null;
 };
 
 export function DashboardView() {
@@ -51,7 +52,10 @@ export function DashboardView() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const firstName = user.name.split(" ")[0];
-  const stageLine = { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage] ?? "Let's move your journey forward.";
+  const isCounselor = user.role === "counselor" || user.role === "admin";
+  const stageLine = isCounselor
+    ? "Your caseload is live below — deadlines, flags and everything in between."
+    : { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage] ?? "Let's move your journey forward.";
 
   return (
     <div className="py-8 space-y-10 animate-fadein">
@@ -66,14 +70,50 @@ export function DashboardView() {
             {greeting}, {firstName}. <span className="text-muted-foreground/70 font-normal italic">{stageLine}</span>
           </h1>
           <div className="flex gap-8 md:gap-12 mt-6 flex-wrap">
-            <Stat value={d.stats.applications} label="Applications" />
-            <Stat value={d.stats.submitted} label="Submitted" />
-            <Stat value={d.stats.offers} label="Offers" accent={d.stats.offers > 0} />
-            <Stat value={d.stats.portfolioCount} label="Portfolio entries" />
-            <Stat value={d.stats.connections} label="Connections" />
+            {isCounselor ? (
+              <>
+                <Stat value={d.roster?.students ?? 0} label="Students" />
+                <Stat value={d.roster?.deadlinesSoon ?? 0} label="Deadlines ≤ 14 d" accent={(d.roster?.deadlinesSoon ?? 0) > 0} />
+                <Stat value={d.roster?.flagged ?? 0} label="Flagged" accent={(d.roster?.flagged ?? 0) > 0} />
+                <Stat value={d.roster?.notes ?? 0} label="Session notes" />
+                <Stat value={d.stats.connections} label="Connections" />
+              </>
+            ) : (
+              <>
+                <Stat value={d.stats.applications} label="Applications" />
+                <Stat value={d.stats.submitted} label="Submitted" />
+                <Stat value={d.stats.offers} label="Offers" accent={d.stats.offers > 0} />
+                <Stat value={d.stats.portfolioCount} label="Portfolio entries" />
+                <Stat value={d.stats.connections} label="Connections" />
+              </>
+            )}
           </div>
         </div>
       </section>
+
+      {/* ——— Caseload pulse (counselor roles) ——— */}
+      {d.roster && (
+        <section className="rounded-xl border border-primary/25 bg-primary/5 p-5 animate-rise">
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-full bg-primary/10 text-primary grid place-items-center shrink-0 mt-0.5" aria-hidden="true"><Users size={17} /></span>
+            <div className="flex-1 min-w-0">
+              <h2 className="font-display font-semibold text-lg">Caseload pulse — {d.roster.students} student{d.roster.students === 1 ? "" : "s"} on your desk</h2>
+              {d.roster.next.length > 0 ? (
+                <ol className="list-decimal ml-5 mt-2 space-y-1 text-sm">
+                  {d.roster.next.map((n, i) => (
+                    <li key={i}>
+                      <b>{n.name}</b> — {n.university}, deadline in <b className="tabular-nums">{n.days} day{n.days === 1 ? "" : "s"}</b>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm mt-1">No deadlines in the next three weeks. A good window for the conversations you've been postponing.</p>
+              )}
+              <Button size="sm" variant="secondary" className="mt-3" onClick={() => go("roster")}>Open Counselor Desk <ArrowRight size={13} className="ml-1" /></Button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* ——— Deadline intelligence ——— */}
       {d.deadlineAlert && (

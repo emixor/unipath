@@ -14,7 +14,7 @@ import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
   Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
-  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle,
+  Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag,
 } from "lucide-react";
 
 const NAV: { section: string; items: { view: string; label: string; icon: any }[] }[] = [
@@ -49,10 +49,22 @@ const NAV: { section: string; items: { view: string; label: string; icon: any }[
   ]},
 ];
 
+// Role-aware nav: counselors and admins get their own desk section at the top.
+function navFor(role?: string) {
+  if (role === "counselor" || role === "admin") {
+    return [
+      { section: "Desk", items: [{ view: "roster", label: "Counselor Desk", icon: ClipboardList }] },
+      ...NAV,
+    ];
+  }
+  return NAV;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, view, go, commandOpen, setCommandOpen, notifOpen, setNotifOpen, toast } = useApp();
   const [mobileNav, setMobileNav] = useState(false);
   const [dark, setDark] = useState(false);
+  const NAV_USER = navFor(user?.role);
 
   useEffect(() => {
     queueMicrotask(() => setDark(document.documentElement.classList.contains("dark")));
@@ -82,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <span className="font-display text-lg font-semibold tracking-tight">UniPath</span>
       </button>
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 grabbing-scroll">
-        {NAV.map((group) => (
+        {NAV_USER.map((group) => (
           <div key={group.section}>
             <div className="px-2 mb-1.5 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/80 font-semibold">{group.section}</div>
             {group.items.map((item) => {
@@ -172,7 +184,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 /* ————— ⌘K command palette ————— */
 function CommandPalette() {
-  const { commandOpen, setCommandOpen, go, toggleCompare } = useApp();
+  const { commandOpen, setCommandOpen, go, toggleCompare, user } = useApp();
   const [unis, setUnis] = useState<University[]>([]);
 
   useEffect(() => {
@@ -186,7 +198,7 @@ function CommandPalette() {
       <CommandList className="max-h-[420px]">
         <CommandEmpty>Nothing matched. Try the Atlas search — it handles natural language.</CommandEmpty>
         <CommandGroup heading="Go to">
-          {NAV.flatMap((g) => g.items).map((item) => (
+          {navFor(user?.role).flatMap((g) => g.items).map((item) => (
             <CommandItem key={item.view} onSelect={() => go(item.view as any)}>
               <item.icon className="mr-2 h-4 w-4 text-muted-foreground" /> {item.label}
             </CommandItem>
@@ -239,6 +251,8 @@ function NotificationsDrawer() {
     badge: { icon: Award, tint: "text-accent" },
     event: { icon: CalendarDays, tint: "text-primary" },
     pact: { icon: Handshake, tint: "text-primary" },
+    roster: { icon: ClipboardList, tint: "text-primary" },
+    flag: { icon: Flag, tint: "text-accent" },
     system: { icon: Sparkle, tint: "text-muted-foreground" },
   };
 

@@ -142,6 +142,7 @@ async function main() {
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.vaultDoc.deleteMany();
   await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
   await db.wellbeingCheckIn.deleteMany();
+  await db.counselorNote.deleteMany(); await db.rosterLink.deleteMany(); await db.roommateProfile.deleteMany();
   await db.scholarship.deleteMany();
   await db.university.deleteMany(); await db.wikiArticle.deleteMany(); await db.dailyActivity.deleteMany();
   await db.session.deleteMany(); await db.user.deleteMany();
@@ -537,6 +538,96 @@ NOTES
   ]});
   const conv3 = await db.conversation.create({ data: { userAId: amara.id, userBId: priya.id } });
   await db.message.create({ data: { conversationId: conv3.id, senderId: priya.id, content: "Your Stamps story gave me chills. What did the interview round look like?" } });
+
+  // ——— Counselor desk seed: Sophie's caseload ———
+  // Other students get real-shaped workspaces so the desk computes honest stats.
+  const tum = await db.university.findUnique({ where: { slug: "tum" } });
+  const rwth = await db.university.findUnique({ where: { slug: "rwth" } });
+  const imperial = await db.university.findUnique({ where: { slug: "imperial" } });
+  const uva = await db.university.findUnique({ where: { slug: "u-amsterdam" } });
+  const nus = await db.university.findUnique({ where: { slug: "nus" } });
+  const bocconi = await db.university.findUnique({ where: { slug: "bocconi" } });
+  const eth = await db.university.findUnique({ where: { slug: "eth-zurich" } });
+  const kth = await db.university.findUnique({ where: { slug: "kth" } });
+  const otherApps: { user: any; u: any; program: string; status: string; decision?: string; deadline: string | null; priority: number; degree?: string }[] = [
+    { user: yusuf, u: delft!, program: "Aerospace Engineering", status: "progress", deadline: rel(11), priority: 1 },
+    { user: yusuf, u: tum!, program: "Aerospace Engineering", status: "researching", deadline: rel(40), priority: 2 },
+    { user: yusuf, u: rwth!, program: "Mechanical Engineering", status: "shortlisted", deadline: rel(75), priority: 3 },
+    { user: mei, u: imperial!, program: "Medicine (MBBS)", status: "progress", deadline: rel(6), priority: 1 },
+    { user: mei, u: oxford!, program: "Medicine", status: "submitted", deadline: rel(20), priority: 2 },
+    { user: mei, u: uva!, program: "Medicine", status: "shortlisted", deadline: rel(95), priority: 3 },
+    { user: priya, u: waterloo!, program: "Software Engineering", status: "progress", deadline: rel(30), priority: 1 },
+    { user: priya, u: nus!, program: "Computer Science", status: "researching", deadline: rel(60), priority: 2 },
+    { user: lucia, u: bocconi!, program: "Economics & Management", status: "progress", deadline: rel(14), priority: 1 },
+    { user: olumide, u: asu!, program: "Electrical Engineering", status: "progress", deadline: rel(45), priority: 1 },
+    { user: olumide, u: gt!, program: "Electrical Engineering", status: "shortlisted", deadline: rel(80), priority: 2 },
+    { user: hana, u: eth!, program: "Robotics, Systems & Control (MSc)", status: "submitted", deadline: rel(50), priority: 1, degree: "master" },
+    { user: hana, u: kth!, program: "Computer Science (MSc)", status: "submitted", deadline: rel(35), priority: 2, degree: "master" },
+  ];
+  for (const a of otherApps) {
+    await db.application.create({ data: {
+      userId: a.user.id, universityId: a.u.id, program: a.program, degree: a.degree ?? "bachelor", intake: "Fall 2027",
+      status: a.status, decision: a.decision ?? "none", deadline: a.deadline ? new Date(a.deadline) : null, priority: a.priority,
+      notes: "Seeded workspace — part of the demo caseload.",
+    }});
+  }
+  // A couple of real tasks: mei has an overdue one (fires an honest signal on the desk).
+  await db.task.create({ data: { userId: mei.id, title: "Imperial reference request follow-up", due: new Date(now0 - 2 * 86400000), estimateMins: 15, subtasks: "[]" } });
+  await db.task.create({ data: { userId: mei.id, title: "Book UCAT practice slot", due: new Date(now0 + 3 * 86400000), estimateMins: 20, subtasks: "[]" } });
+  await db.task.create({ data: { userId: yusuf.id, title: "Delft math self-assessment", due: new Date(now0 + 5 * 86400000), estimateMins: 120, subtasks: "[]" } });
+  await db.task.create({ data: { userId: hana.id, title: "ETH blocked-account appointment", due: new Date(now0 + 6 * 86400000), estimateMins: 45, subtasks: "[]" } });
+  // Mei's wellbeing week: a heavy patch the desk pulse will reflect.
+  for (const c of [{ off: 1, mood: 2, energy: 2, load: 5 }, { off: 2, mood: 3, energy: 3, load: 4 }, { off: 4, mood: 2, energy: 2, load: 5 }, { off: 6, mood: 3, energy: 3, load: 3 }]) {
+    await db.wellbeingCheckIn.create({ data: { userId: mei.id, day: wbDay(c.off), mood: c.mood, energy: c.energy, load: c.load, note: "" } });
+  }
+
+  const roster: { student: any; flag: string; notes: { body: string; pinned?: boolean; daysAgo: number }[] }[] = [
+    { student: amara, flag: "celebrate", notes: [
+      { body: "Final list is disciplined: 8 schools, each with a stated reason. Offer from ASU in hand — walked her through the renewable-scholarship math on the Decision Desk. Watch the Delft condition (WAEC maths ≥ 90).", pinned: true, daysAgo: 2 },
+      { body: "Discussed gap between SAT sitting and transcript. Superscore plan agreed.", daysAgo: 16 },
+    ]},
+    { student: mei, flag: "watch", notes: [
+      { body: "Overdue reference follow-up + Imperial 6 days out. We broke it into two calls this week. Wellbeing pulse heavy for 10+ days — agreed she drops to 6 schools if load stays above 4.", pinned: true, daysAgo: 1 },
+      { body: "Interview practice booked for Sunday. UCAT arithmetic still the weak spot.", daysAgo: 9 },
+    ]},
+    { student: yusuf, flag: "none", notes: [
+      { body: "Aerospace focus is consistent across all three applications. IELTS sitting in 40 days — plan: two mock reports per week. Warned about Delft housing waitlists.", daysAgo: 4 },
+    ]},
+    { student: priya, flag: "none", notes: [
+      { body: "42 IB predicted puts Waterloo SE in range. Wants to co-apply for NUS CS scholarship — deadline math done together.", daysAgo: 7 },
+    ]},
+    { student: lucia, flag: "none", notes: [
+      { body: "Bocconi round 4. Pre-enrolment documents checklist sent. Budget plan reviewed — needs the DSU waiver research.", daysAgo: 11 },
+    ]},
+    { student: olumide, flag: "none", notes: [
+      { body: "Gap-year narrative now an asset, not an apology: ed-tech project + SAT retake. EE list final after GT visit.", daysAgo: 13 },
+    ]},
+    { student: hana, flag: "none", notes: [
+      { body: "Two MSc submissions in. Blocked-account appointment pending — flagged the quota-limited Swiss permit. Pomodoro maximalist, her words.", daysAgo: 6 },
+    ]},
+  ];
+  for (const r of roster) {
+    const link = await db.rosterLink.create({ data: { counselorId: sophie.id, studentId: r.student.id, flag: r.flag } });
+    for (const n of r.notes) {
+      await db.counselorNote.create({ data: { linkId: link.id, body: n.body, pinned: !!n.pinned, createdAt: new Date(now0 - n.daysAgo * 86400000) } });
+    }
+  }
+
+  // ——— Roommate finder: opt-in profiles for the admitted/applying cohort ———
+  const mkRoommate = (userId: string, universityId: string, intake: string, budget: number, prefs: { sleep: string; cleanliness: number; guests: string; smoking: boolean; noise: string; study: string }, bio: string) =>
+    db.roommateProfile.create({ data: { userId, universityId, intake, budget, ...prefs, bio } });
+  await mkRoommate(amara.id, asu!.id, "Fall 2027", 650, { sleep: "late", cleanliness: 4, guests: "sometimes", smoking: false, noise: "moderate", study: "mixed" },
+    "I run essay rooms at night, cook big Sunday pots, and will label the food shelves. Looking for someone who wants a quiet-ish flat, not a silent one.");
+  await mkRoommate(olumide.id, asu!.id, "Fall 2027", 700, { sleep: "late", cleanliness: 3, guests: "often", smoking: false, noise: "moderate", study: "library" },
+    "Gap year built me a 2 a.m. work rhythm. Happy to host small watch parties; library is for real work. Smoke-free, always.");
+  await mkRoommate(yusuf.id, delft!.id, "Fall 2027", 550, { sleep: "early", cleanliness: 4, guests: "rarely", smoking: false, noise: "quiet", study: "in-room" },
+    "Training mornings start at 6. Flat is for sleeping and problem sets — Delft wind will handle the rest.");
+  await mkRoommate(hana.id, eth!.id, "Fall 2027", 900, { sleep: "early", cleanliness: 5, guests: "rarely", smoking: false, noise: "quiet", study: "mixed" },
+    "Zürich budgets are brutal — sharing is survival. I keep a rota and I keep it. Pomodoro maximalist, as advertised.");
+  await mkRoommate(priya.id, waterloo!.id, "Fall 2027", 750, { sleep: "flexible", cleanliness: 3, guests: "sometimes", smoking: false, noise: "moderate", study: "library" },
+    "Looking for a co-op-cycle-compatible flatmate. I only ask that we both survive midterm weeks together.");
+  await mkRoommate(lucia.id, bocconi!.id, "Fall 2027", 600, { sleep: "late", cleanliness: 3, guests: "sometimes", smoking: true, noise: "social", study: "library" },
+    "Milan rent math forces honesty: my budget is real. I smoke on the balcony only, and Milanese aperitivo is non-negotiable.");
 
   console.log("Seed complete ✓");
 }

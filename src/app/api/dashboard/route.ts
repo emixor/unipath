@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: "desc" }, take: 5,
   });
 
-  return Response.json({
+  const base = {
     user: serializeUser(me, true),
     stats: {
       applications: applications.length,
@@ -104,5 +104,30 @@ export async function GET(req: NextRequest) {
       last4: recentCheckIns.map((c) => ({ day: c.day, mood: c.mood, energy: c.energy, load: c.load })),
       nudge: wellbeingNudge,
     },
-  });
+  };
+
+  async function rosterSummary() {
+    if (me.role !== "counselor" && me.role !== "admin") return null;
+    const links = await db.rosterLink.findMany({ where: { counselorId: me.id }, select: { studentId: true, flag: true } });
+    const ids = links.map((l) => l.studentId);
+    if (!ids.length) return { students: 0, deadlinesSoon: 0, flagged: 0, notes: 0, next: [] as { name: string; university: string; days: number }[] };
+    const [apps, noteCount] = await Promise.all([
+      db.application.findMany({ where: { userId: { in: ids }, deadline: { not: null }, status: { not: "decision" } }, include: { user: { select: { name: true } }, university: { select: { name: true } } }, orderBy: { deadline: "asc" }, take: 40 }),
+      db.counselorNote.count({ where: { link: { counselorId: me.id } } }),
+    ]);
+    const next = apps
+      .map((a) => ({ name: a.user.name, university: a.university.name, days: Math.ceil((a.deadline!.getTime() - Date.now()) / 86400000) }))
+      .filter((a) => a.days >= 0 && a.days <= 21)
+      .sort((a, b) => a.days - b.days)
+      .slice(0, 3);
+    return {
+      students: ids.length,
+      deadlinesSoon: next.length,
+      flagged: links.filter((l) => l.flag === "watch" || l.flag === "risk").length,
+      notes: noteCount,
+      next,
+    };
+  }
+
+  return Response.json({ ...base, roster: await rosterSummary() });
 }

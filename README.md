@@ -49,9 +49,10 @@ Sign in with a demo account to explore instantly:
 | Roadmap | Quarterly visual plan, generated from your profile, fully editable and shareable |
 | AI Counselor | Profile audit (7 weighted factors), admission estimate with confidence band + factor explanations, essay coach with rubric feedback that refuses to write (reads vault docs directly, server-side), mock interviews with per-university question banks, gap analysis with 90-day plans |
 | Wellbeing hub | 20-second daily pace check-in (mood/energy/load), 14-day rhythm strip, honest insights with "MEASURED" provenance, rest-first burnout guardrails, notes journal — a pacing tool, not a medical one |
+| Counselor Desk | Role-aware workspace for counselors: caseload stats computed live from each student's workspace, rule-based attention signals that state why they fired, private session notes and flags, wellbeing pulse gated by the student's own visibility setting, printable digest |
 | Portfolio | Structured entries (Common App aligned), import from JSON/LinkedIn CSV/Europass XML, export to PDF/JSON/public link |
 | Community | Feed with chronological/engagement toggle, anonymous posting, threaded comments, bookmarks, structured success stories |
-| People | "Similar journey" matching on shared attributes only, verified mentors with slots, study pacts with daily check-in dots and once-a-day gentle nudges |
+| People | "Similar journey" matching on shared attributes only, verified mentors with slots, study pacts with daily check-in dots and once-a-day gentle nudges, roommate finder with explained trait-by-trait compatibility |
 | Messages | Real-time DMs over WebSockets: typing indicators, read receipts, report/block |
 | Events | Anyone can host — study rooms, AMAs, hackathons, fairs; RSVP + waitlists, iCal export, timezone-aware |
 | Tools | Cross-system GPA converter, total-cost planner with visa-proof math, shared pomodoro rooms |

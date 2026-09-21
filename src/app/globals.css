@@ -148,6 +148,36 @@
   html { scroll-behavior: smooth; }
   /* money & metrics line up in columns */
   .tabular-nums { font-variant-numeric: tabular-nums; }
+  /* keep keyboard focus visible and on-brand for every interactive element */
+  a:focus-visible, button:focus-visible, [role="button"]:focus-visible,
+  input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--primary) 65%, transparent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+/* ——— Print: counselors can print the caseload digest ———
+   Chrome (sidebar, header, footer, toasts, overlays) disappears; content
+   cards keep their borders and refuse to split across pages. */
+@media print {
+  aside, header, footer, [role="dialog"], [data-radix-popper-content-wrapper] {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .print\:avoid-break, article, section {
+    break-inside: avoid;
+  }
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  .hairline { border-color: #d4d0c8 !important; }
+  .texture-grid { display: none !important; }
+  * { box-shadow: none !important; }
 }
 
 @layer utilities {

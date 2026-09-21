@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart, Handshake, BellRing, X, CircleDashed } from "lucide-react";
+import { Users, Search, MessageCircle, UserPlus, Check, Compass, HandHeart, Handshake, BellRing, X, CircleDashed, BedDouble } from "lucide-react";
+import { RoommatesPanel } from "@/components/views/roommates-panel";
 
 type Person = {
   id: string; name: string; role: string; avatarHue: number; bio: string; country: string;
@@ -60,7 +61,7 @@ export function PeopleView() {
   const [debounced, setDebounced] = useState("");
   const [country, setCountry] = useState("");
   const [mentorsOnly, setMentorsOnly] = useState(false);
-  const [tab, setTab] = useState<"similar" | "mentors" | "pacts">("similar");
+  const [tab, setTab] = useState<"similar" | "mentors" | "pacts" | "roommates">("similar");
 
   // pacts state
   const [pacts, setPacts] = useState<Pact[] | null>(null);
@@ -135,10 +136,14 @@ export function PeopleView() {
           <button onClick={() => { setTab("similar"); setMentorsOnly(false); }} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${tab === "similar" && !mentorsOnly ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><Compass size={14} /> Similar journey</button>
           <button onClick={() => { setTab("mentors"); setMentorsOnly(true); }} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${mentorsOnly ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><HandHeart size={14} /> Mentors</button>
           <button onClick={() => setTab("pacts")} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${tab === "pacts" ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><Handshake size={14} /> Study pacts</button>
+          <button onClick={() => setTab("roommates")} className={`px-3.5 text-sm inline-flex items-center gap-1.5 ${tab === "roommates" ? "bg-primary text-primary-foreground" : "hover:bg-secondary"}`}><BedDouble size={14} /> Roommates</button>
         </div>
       </div>
 
-      {tab === "pacts" ? (
+      {tab === "roommates" ? (
+        /* ————— Roommate finder ————— */
+        <RoommatesPanel />
+      ) : tab === "pacts" ? (
         /* ————— Study pacts ————— */
         pacts === null ? <SkeletonList rows={3} /> :
         pacts.length === 0 ? (
@@ -191,7 +196,7 @@ export function PeopleView() {
         ) : (
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
             {people.map((p) => (
-              <article key={p.id} className="rounded-xl border hairline bg-card p-5 hover:card-shadow transition-shadow">
+              <article key={p.id} className="rounded-xl border hairline bg-card p-5 hover:card-shadow transition-all motion-safe:hover:-translate-y-0.5">
                 <div className="flex items-start gap-3">
                   <HueAvatar name={p.name} hue={p.avatarHue} size={44} verified={p.verified} />
                   <div className="min-w-0 flex-1">
