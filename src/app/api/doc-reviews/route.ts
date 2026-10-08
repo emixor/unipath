@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
+import { openVault } from "@/lib/vault-crypto";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
  * vault. Every round is kept, so "round 3" reads like a conversation.
  */
 
-const dec = (s: string) => { try { return Buffer.from(s, "base64").toString("utf8"); } catch { return s; } };
+const dec = openVault;
 
 async function me(req: NextRequest) { return currentUserFromRequest(req); }
 

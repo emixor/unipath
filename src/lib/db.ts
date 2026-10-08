@@ -13,7 +13,9 @@ export const db =
   globalForPrisma.prisma && globalForPrisma.prismaRev === PRISMA_REV
     ? globalForPrisma.prisma
     : new PrismaClient({
-        log: ['query'],
+        // Full query tracing is a development aid; in production it is log
+        // noise and a data-leak surface (queries embed row values).
+        log: process.env.NODE_ENV === "production" ? ["error", "warn"] : ["query"],
       })
 
 if (process.env.NODE_ENV !== 'production') {

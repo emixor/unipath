@@ -22,6 +22,9 @@ async function relay(req: NextRequest, method: "GET" | "POST") {
       method,
       headers: {
         "Content-Type": req.headers.get("content-type") ?? "text/plain;charset=UTF-8",
+        // The chat service authenticates sockets from the session cookie —
+        // without this header the relay fallback could never authenticate.
+        Cookie: req.headers.get("cookie") ?? "",
         // keep polling from being cached anywhere
         "Cache-Control": "no-store",
       },

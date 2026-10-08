@@ -97,6 +97,9 @@ export function MessagesView() {
         // 4.5s gateway timeout: when the gateway isn't in the request path this
         // halves the dead "reconnecting…" window before the relay takes over,
         // while still tolerating a slow-but-real gateway handshake.
+        // withCredentials: the relay now authenticates sockets from the
+        // session cookie — no session, no live channel (server enforces it).
+        withCredentials: true,
         transports: ["websocket", "polling"], forceNew: true, reconnection: true, reconnectionAttempts: 3, reconnectionDelay: 1000, timeout: 4500,
       });
       socketRef.current = sock;
@@ -107,7 +110,7 @@ export function MessagesView() {
         sock.disconnect();
         if (disposed) return;
         sock = io("/", {
-          path: "/api/socket-relay", transports: ["polling"], forceNew: true,
+          path: "/api/socket-relay", transports: ["polling"], forceNew: true, withCredentials: true,
           reconnection: true, reconnectionAttempts: 6, reconnectionDelay: 1500, timeout: 12000,
         });
         socketRef.current = sock;
@@ -141,10 +144,10 @@ export function MessagesView() {
 
   const onType = () => {
     if (!active || !user) return;
-    socketRef.current?.emit("chat:typing", { room: convKey(user.id, active), from: user.id, typing: true });
+    socketRef.current?.emit("chat:typing", { room: convKey(user.id, active), typing: true });
     clearTimeout(typingTimer.current);
     typingTimer.current = setTimeout(() => {
-      socketRef.current?.emit("chat:typing", { room: convKey(user.id, active), from: user.id, typing: false });
+      socketRef.current?.emit("chat:typing", { room: convKey(user.id, active), typing: false });
     }, 1200);
   };
 

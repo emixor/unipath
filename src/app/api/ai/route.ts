@@ -5,6 +5,9 @@ import { parse, awardBadge } from "@/lib/server-utils";
 import { tryLLM, essayRubric, admissionEstimate, profileAudit, gapAnalysis, interviewBankFor } from "@/lib/ai";
 import { toUS4 } from "@/lib/grades";
 import { llmStatus } from "@/lib/ai";
+import { readBody } from "@/lib/validate";
+import { openVault } from "@/lib/vault-crypto";
+import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -19,8 +22,14 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
-  const action = b.action as string;
+  // Inference is the platform's most expensive operation: 40 runs/hour/user
+  // keeps cost bounded without touching a student doing a real work session.
+  const limited = limitOr429(req, `u:${user.id}:ai`, 40, 60 * 60_000);
+  if (limited) return limited;
+  const parsed = await readBody(req, 64_000);
+  if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+  const b = parsed.data as any;
+  const action = String(b.action ?? "");
 
   const profile = {
     hasGrades: !!parse<any>(user.grades, {}).value,
@@ -50,7 +59,8 @@ export async function POST(req: NextRequest) {
 
   /* ——— Admission estimate ——— */
   if (action === "estimate") {
-    const uni = b.universityId ? await db.university.findUnique({ where: { id: b.universityId } }) : null;
+    const uniId = String(b.universityId ?? "");
+    const uni = uniId ? await db.university.findUnique({ where: { id: uniId } }).catch(() => null) : null;
     const grades = parse<any>(user.grades, {});
     const tests = parse<any[]>(user.tests, []);
     const gpa4 = grades.value ? toUS4(grades.system ?? "pct", grades.value) : 2.5;
@@ -68,21 +78,20 @@ export async function POST(req: NextRequest) {
       { role: "user", content: JSON.stringify({ university: uni?.name ?? "target", band: est.band, factors: est.factors.map((f: any) => f.note) }) },
     ]);
     const result = { ...est, narrative, university: uni?.name ?? null, engine: narrative ? "model" : "heuristic" };
-    await db.aiSession.create({ data: { userId: user.id, kind: "estimate", title: `Estimate — ${uni?.name ?? "general"}`, input: JSON.stringify({ universityId: b.universityId }), output: JSON.stringify(result), engine: result.engine } });
+    await db.aiSession.create({ data: { userId: user.id, kind: "estimate", title: `Estimate — ${uni?.name ?? "general"}`, input: JSON.stringify({ universityId: uniId || null }), output: JSON.stringify(result), engine: result.engine } });
     await awardBadge(user.id, "estimate-run");
     return Response.json(result);
   }
 
   /* ——— Essay coach: rubric feedback, refuses to write ——— */
   if (action === "essay") {
-    const dec = (s: string) => { try { return Buffer.from(s, "base64").toString("utf8"); } catch { return s; } };
     let text = String(b.text ?? "");
     let sourceDoc: string | null = null;
     // When the client references a vault doc (and sends the matching text), read
     // the stored version server-side — what gets analyzed is exactly what's saved.
     if (b.docId) {
-      const doc = await db.vaultDoc.findUnique({ where: { id: String(b.docId) } });
-      if (doc && doc.userId === user.id) { text = dec(doc.content); sourceDoc = doc.name; }
+      const doc = await db.vaultDoc.findUnique({ where: { id: String(b.docId) } }).catch(() => null);
+      if (doc && doc.userId === user.id) { text = openVault(doc.content); sourceDoc = doc.name; }
     }
     if (text.trim().length < 120) return Response.json({ error: "Give the coach at least a few paragraphs (120+ characters) to read." }, { status: 400 });
     const h = essayRubric(text);
@@ -126,7 +135,8 @@ export async function POST(req: NextRequest) {
   if (action === "gap") {
     const grades = parse<any>(user.grades, {});
     const tests = parse<any[]>(user.tests, []);
-    const uni = b.universityId ? await db.university.findUnique({ where: { id: b.universityId } }) : null;
+    const uniId = String(b.universityId ?? "");
+    const uni = uniId ? await db.university.findUnique({ where: { id: uniId } }).catch(() => null) : null;
     const h = gapAnalysis({
       gpa4: grades.value ? toUS4(grades.system ?? "pct", grades.value) : 2.5,
       avgGpa: uni?.avgGpa ?? 3.5, sat: tests.find((t) => t.exam === "SAT")?.score ?? 0,
@@ -137,7 +147,7 @@ export async function POST(req: NextRequest) {
       { role: "user", content: JSON.stringify(h) },
     ]);
     const result = { ...h, narrative, engine: narrative ? "model" : "heuristic" };
-    await db.aiSession.create({ data: { userId: user.id, kind: "gap", title: "Gap analysis", input: JSON.stringify({ universityId: b.universityId }), output: JSON.stringify(result), engine: result.engine } });
+    await db.aiSession.create({ data: { userId: user.id, kind: "gap", title: "Gap analysis", input: JSON.stringify({ universityId: uniId || null }), output: JSON.stringify(result), engine: result.engine } });
     return Response.json(result);
   }
 
@@ -207,7 +217,7 @@ export async function POST(req: NextRequest) {
 
   /* ——— Offer-letter import: paste the letter, get a prefill, stay the judge ——— */
   if (action === "parse-offer") {
-    const text = String(b.text ?? "").trim();
+    const text = String(b.text ?? "").slice(0, 12000).trim();
     if (text.length < 40) return Response.json({ error: "Paste a bit more of the letter — there's nothing to read yet." }, { status: 400 });
 
     // Pass 1: labeled heuristics. Works with no model configured; every hit

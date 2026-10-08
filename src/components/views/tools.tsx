@@ -171,7 +171,7 @@ function PomodoroRoom() {
     let sock: any;
     (async () => {
       const { io } = await import("socket.io-client");
-      sock = io("/?XTransformPort=3003", { transports: ["websocket", "polling"], forceNew: true, reconnectionAttempts: 3 });
+      sock = io("/?XTransformPort=3003", { transports: ["websocket", "polling"], forceNew: true, reconnectionAttempts: 3, withCredentials: true });
       sock.on("connect", () => { sock.emit("chat:join", { room: `pomodoro::${room}` }); setPresence(2); });
       sock.on("chat:presence", () => setPresence((p) => p + 1));
     })();
