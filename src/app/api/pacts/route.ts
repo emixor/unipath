@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { notify, touchStreak, awardBadge } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -69,7 +70,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.partnerId) return Response.json({ error: "Pick a partner" }, { status: 400 });
   if (!b.goal?.trim()) return Response.json({ error: "A pact needs a goal" }, { status: 400 });
   if (b.partnerId === user.id) return Response.json({ error: "You can't pact with yourself — find a study buddy instead" }, { status: 400 });
@@ -95,7 +98,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.id) return Response.json({ error: "Missing pact id" }, { status: 400 });
   const pact = await db.studyPact.findUnique({ where: { id: b.id } });
   if (!pact || (pact.initiatorId !== user.id && pact.partnerId !== user.id)) return Response.json({ error: "Not found" }, { status: 404 });

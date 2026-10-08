@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { notify } from "@/lib/server-utils";
+import { limitOr429 } from "@/lib/rate-limit";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -60,7 +62,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  // DMs create notifications on the recipient — velocity-capped.
+  const limited = limitOr429(req, `u:${user.id}:dm`, 30, 60_000);
+  if (limited) return limited;
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const to = String(b.to ?? "");
   const content = String(b.content ?? "").trim();
   if (!to || !content) return Response.json({ error: "Message needs a recipient and text" }, { status: 400 });

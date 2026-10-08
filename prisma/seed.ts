@@ -7,6 +7,7 @@
  */
 import { PrismaClient } from "@prisma/client";
 import { PLAN_TEMPLATES } from "../src/lib/plan-templates";
+import { sealVault } from "../src/lib/vault-crypto";
 
 const db = new PrismaClient();
 
@@ -437,11 +438,11 @@ What I bring is not just a 3.4 GPA converted from WAEC distinctions. It is a hab
 
 I want to study at Georgia Tech because I still can't answer the question from when I was fifteen: how do you engineer reliability into a grid that was never reliable? Our sorting robot failed eleven times in the workshop before working twice on stage. I build with whatever is at hand — a 3,000-student advising community, Saturday lessons for 25 kids, robots from e-waste. Tech would give that habit better tools.`;
   const essayV2 = `Draft 2 (feedback from Mrs. Nwosu applied):\n\nOpening was "I am passionate about engineering." She circled it twice and wrote: "Show us the generator." Rewriting from the scene instead.\n\nKept: the list of things I built. Cut: the paragraph about loving physics since childhood (everyone writes that).\n\nTo do: quantify the Discord numbers, ask Chinedu for the robotics failure count.`;
-  const essayDoc = await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: Buffer.from(essayV1).toString("base64"), versions: JSON.stringify([
-    { content: Buffer.from(essayV2).toString("base64"), savedAt: new Date(now - 7 * day).toISOString() },
-    { content: Buffer.from(essayV3).toString("base64"), savedAt: new Date(now - 2 * day).toISOString() },
+  const essayDoc = await db.vaultDoc.create({ data: { userId: amara.id, name: "Common App essay — draft 4", kind: "essay", content: sealVault(essayV1), versions: JSON.stringify([
+    { content: sealVault(essayV2), savedAt: new Date(now - 7 * day).toISOString() },
+    { content: sealVault(essayV3), savedAt: new Date(now - 2 * day).toISOString() },
   ]) } });
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "WAEC transcript (certified)", kind: "transcript", content: Buffer.from(`WEST AFRICAN SENIOR SCHOOL CERTIFICATE — MAY/JUNE 2025
+  await db.vaultDoc.create({ data: { userId: amara.id, name: "WAEC transcript (certified)", kind: "transcript", content: sealVault(`WEST AFRICAN SENIOR SCHOOL CERTIFICATE — MAY/JUNE 2025
 Candidate: Amara Okafor  ·  Centre: Lagos, NG-4021  ·  Certified copy for university submission
 
 EIGHT DISTINCTIONS (A1 equivalent):
@@ -458,8 +459,8 @@ NOTES
 - Raw scores verified against WAEC e-results portal (checker PIN 4471-8823-1092).
 - Certified true copy stamped by school registrar, 14 Aug 2025.
 - US GPA conversion (UniPath reference table, 4.0 scale): 3.48 weighted band — "strong".
-- Waterloo requires % grades; superscore best sitting across two sittings where allowed.`).toString("base64") } });
-  await db.vaultDoc.create({ data: { userId: amara.id, name: "Activity list — 10 items", kind: "other", content: Buffer.from(`ACTIVITIES & HONORS — ordered by depth (Common App format, 10 slots)
+- Waterloo requires % grades; superscore best sitting across two sittings where allowed.`) } });
+  await db.vaultDoc.create({ data: { userId: amara.id, name: "Activity list — 10 items", kind: "other", content: sealVault(`ACTIVITIES & HONORS — ordered by depth (Common App format, 10 slots)
 
 1. Founder & Lead — CollegePath Discord (2024–present, 12 h/wk)
    Peer-advising community for Nigerian students applying abroad.
@@ -494,7 +495,7 @@ NOTES
    "Waiting for NEPA": photo series on nighttime study under lanterns.
 
 10. Language learning — Duolingo French streak (2024–present)
-    214-day streak; target B1 before visa interview season.`).toString("base64") } });
+    214-day streak; target B1 before visa interview season.`) } });
   await db.recommender.create({ data: { userId: amara.id, name: "Mrs. Adaeze Nwosu", email: "a.nwosu@school.ng", relationship: "Physics teacher", status: "accepted", due: new Date(now + 10 * day), note: "Wants my activity list + why-GT paragraph." } });
   await db.recommender.create({ data: { userId: amara.id, name: "Mr. Chinedu Eze", email: "c.eze@school.ng", relationship: "Math teacher & robotics coach", status: "requested", due: new Date(now + 12 * day) } });
   const qLabel = (offset: number) => { const d = new Date(now0); d.setMonth(d.getMonth() + offset * 3); return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`; };
@@ -553,13 +554,13 @@ NOTES
     { userId: yusuf.id, kind: "follow", title: "Amara Okafor joined your network", body: "You have 3 mutual connections", ref: "people" },
   ]});
   // Mei's letter of intent — exists so Sophie's desk has a pending draft review
-  const meiLoi = await db.vaultDoc.create({ data: { userId: mei.id, name: "MSc CS letter of intent — ETH", kind: "loi", content: Buffer.from(`Dear Admissions Committee,
+  const meiLoi = await db.vaultDoc.create({ data: { userId: mei.id, name: "MSc CS letter of intent — ETH", kind: "loi", content: sealVault(`Dear Admissions Committee,
 
 I finished my bachelor's in software engineering at Zhejiang University in June, and I did the honest thing with the year that followed: I worked. Twelve months at a Hangzhou fintech taught me what lectures could not — what it means to keep a payment system alive when millions of people are awake and spending. Our reconciliation job once failed at 2 a.m. because two timezones disagreed about when a day ends; I fixed it, then wrote the team's first runbook so the next engineer would not learn it the way I did.
 
 I am applying to the ETH MSc in Computer Science because distributed systems is where my curiosity has settled, not where it started. The profiling course work of Prof. Alonso's group — and the D-INFK culture of building systems that survive contact with real traffic — is the environment where I want to test what I learned in production. After the runbook incident, I read every paper on clock synchronization I could find, and I want three semesters of being surrounded by people who ask harder versions of that question.
 
-What I ask of the committee is a reading of my trajectory, not my start: a strong record, a year of real failures, and a precise idea of what I still need to learn.`).toString("base64") } });
+What I ask of the committee is a reading of my trajectory, not my start: a strong record, a year of real failures, and a precise idea of what I still need to learn.`) } });
 
   // ——— Chat conversations (realistic, not lorem) ———
   const conv1 = await db.conversation.create({ data: { userAId: amara.id, userBId: fatima.id } });

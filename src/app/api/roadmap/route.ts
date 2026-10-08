@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -23,7 +24,9 @@ export async function GET(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 128000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const existing = await db.roadmap.findFirst({ where: { userId: user.id }, orderBy: { updatedAt: "desc" } });
   const data: any = {};
   if (b.title !== undefined) data.title = b.title;

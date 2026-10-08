@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify } from "@/lib/server-utils";
+import { limitOr429 } from "@/lib/rate-limit";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -23,7 +25,11 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const limited = limitOr429(req, `u:${me.id}:comment`, 30, 60_000);
+  if (limited) return limited;
+  const _body = await readBody(req, 8000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const content = String(b.content ?? "").trim();
   if (!content || !b.postId) return Response.json({ error: "Comment needs text" }, { status: 400 });
   const post = await db.post.findUnique({ where: { id: b.postId } });

@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, awardBadge } from "@/lib/server-utils";
 import { hueFromStr } from "@/lib/server-utils";
+import { limitOr429 } from "@/lib/rate-limit";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -42,15 +44,28 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const limited = limitOr429(req, `u:${me.id}:event-create`, 10, 60 * 60_000);
+  if (limited) return limited;
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.title?.trim() || !b.startAt) return Response.json({ error: "Title and start time are required" }, { status: 400 });
   const startAt = new Date(b.startAt);
   const endAt = b.endAt ? new Date(b.endAt) : new Date(startAt.getTime() + 3600000);
+  // Reject impossible dates and impossible rooms rather than storing NaNs.
+  if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
+    return Response.json({ error: "Those dates could not be read — check the format." }, { status: 400 });
+  }
+  if (endAt < startAt) return Response.json({ error: "An event can't end before it starts." }, { status: 400 });
+  const capacity = Math.floor(Number(b.capacity ?? 50));
+  if (!Number.isFinite(capacity) || capacity < 1 || capacity > 10_000) {
+    return Response.json({ error: "Capacity needs to be between 1 and 10,000." }, { status: 400 });
+  }
   const event = await db.event.create({
     data: {
       hostId: me.id, title: b.title.trim(), kind: b.kind ?? "study", mode: b.mode ?? "online",
       location: b.location ?? "", startAt, endAt, timezone: b.timezone ?? "UTC",
-      capacity: Number(b.capacity ?? 50), description: b.description ?? "",
+      capacity, description: String(b.description ?? "").slice(0, 4000),
       tags: JSON.stringify(b.tags ?? []), hue: hueFromStr(me.id + b.title),
     },
     include: { host: { select: { id: true, name: true, avatarHue: true, verified: true } }, rsvps: true },
@@ -62,7 +77,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const event = await db.event.findUnique({ where: { id: b.id }, include: { rsvps: true } });
   if (!event) return Response.json({ error: "Event not found" }, { status: 404 });
   const status = b.status as string; // going | waitlist | no

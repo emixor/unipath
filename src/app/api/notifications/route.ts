@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,9 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 4000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (b.id) await db.notification.updateMany({ where: { id: b.id, userId: user.id }, data: { read: true } });
   else await db.notification.updateMany({ where: { userId: user.id }, data: { read: true } });
   return Response.json({ ok: true });

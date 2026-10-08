@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge, touchStreak, notify } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -114,7 +115,9 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (typeof b.moodSharing !== "boolean") return Response.json({ error: "moodSharing must be true or false" }, { status: 400 });
   const enabled = b.moodSharing;
   await db.user.update({ where: { id: user.id }, data: { moodSharing: enabled } });
@@ -135,7 +138,9 @@ export async function PATCH(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
 
   const clamp = (v: any) => Math.max(1, Math.min(5, Math.round(Number(v) || 0)));
   const mood = clamp(b.mood), energy = clamp(b.energy), load = clamp(b.load);

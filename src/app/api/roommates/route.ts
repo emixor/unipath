@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -80,7 +81,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const data: any = {
     intake: b.intake ?? "Fall 2027",
     budget: Math.max(0, Math.min(5000, Number(b.budget) || 800)),

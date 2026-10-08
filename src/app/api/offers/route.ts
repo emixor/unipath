@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { FX_TO_USD } from "@/lib/fx";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -69,7 +70,9 @@ export async function GET(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 32000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const cur = typeof b.homeCurrency === "string" ? b.homeCurrency.toUpperCase() : "";
   if (cur && !(cur in FX_TO_USD)) {
     return Response.json({ error: `Unsupported currency — published table covers: ${Object.keys(FX_TO_USD).join(", ")}` }, { status: 400 });
@@ -81,7 +84,9 @@ export async function PUT(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 32000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.universityId) return Response.json({ error: "Pick a university" }, { status: 400 });
   if (!b.program?.trim()) return Response.json({ error: "Offer needs a program name" }, { status: 400 });
   const uni = await db.university.findUnique({ where: { id: b.universityId } });
@@ -112,7 +117,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 32000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.id) return Response.json({ error: "Missing offer id" }, { status: 400 });
   const existing = await db.offer.findUnique({ where: { id: b.id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
@@ -137,7 +144,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 32000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.id) return Response.json({ error: "Missing offer id" }, { status: 400 });
   const existing = await db.offer.findUnique({ where: { id: b.id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });

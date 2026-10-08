@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify, awardBadge, touchStreak } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
+import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -70,7 +72,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  // Posts fan out notifications to followers — cap creation velocity.
+  const limited = limitOr429(req, `u:${me.id}:post`, 30, 60_000);
+  if (limited) return limited;
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const content = String(b.content ?? "").trim();
   if (!content) return Response.json({ error: "Write something first" }, { status: 400 });
   const post = await db.post.create({
@@ -96,7 +103,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const post = await db.post.findUnique({ where: { id: b.id } });
   if (!post) return Response.json({ error: "Post not found" }, { status: 404 });
 
@@ -126,7 +135,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const post = await db.post.findUnique({ where: { id: b.id } });
   if (!post || post.authorId !== me.id) return Response.json({ error: "Not found" }, { status: 404 });
   await db.post.delete({ where: { id: b.id } });

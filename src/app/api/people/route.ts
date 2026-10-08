@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify } from "@/lib/server-utils";
 import { toUS4 } from "@/lib/grades";
+import { readBody } from "@/lib/validate";
+import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -67,7 +69,9 @@ function theirTargetsSafe(u: any) { return parse<string[]>(u.targetCountries, []
 export async function POST(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 4000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const targetId = String(b.userId ?? "");
   if (targetId === me.id) return Response.json({ error: "You already follow yourself, spiritually" }, { status: 400 });
   const existing = await db.follow.findUnique({ where: { followerId_followingId: { followerId: me.id, followingId: targetId } } });

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -233,7 +234,9 @@ export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Counselor desk is for counselor or admin roles" }, { status: 403 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
 
   if (b.action === "link") {
     if (!b.studentId) return Response.json({ error: "Missing studentId" }, { status: 400 });
@@ -306,7 +309,9 @@ export async function PATCH(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (b.noteId) {
     const note = await db.counselorNote.findUnique({ where: { id: b.noteId }, include: { link: true } });
     if (!note || note.link.counselorId !== user.id) return Response.json({ error: "Note not found" }, { status: 404 });
@@ -326,7 +331,9 @@ export async function DELETE(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (b.noteId) {
     const note = await db.counselorNote.findUnique({ where: { id: b.noteId }, include: { link: true } });
     if (!note || note.link.counselorId !== user.id) return Response.json({ error: "Note not found" }, { status: 404 });

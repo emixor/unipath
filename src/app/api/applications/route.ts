@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.universityId || !b.program) return Response.json({ error: "University and program are required" }, { status: 400 });
   const uni = await db.university.findUnique({ where: { id: b.universityId } });
   if (!uni) return Response.json({ error: "That university doesn't exist in the Atlas" }, { status: 400 });
@@ -48,7 +51,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const existing = await db.application.findUnique({ where: { id: b.id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   const data: any = {};
@@ -71,7 +76,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 16000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const existing = await db.application.findUnique({ where: { id: b.id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   await db.application.delete({ where: { id: b.id } });

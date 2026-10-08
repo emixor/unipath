@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify } from "@/lib/server-utils";
 import { planTemplate, nextQuarterKeys } from "@/lib/plan-templates";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -88,7 +89,9 @@ export async function POST(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Only counselor accounts can propose plans" }, { status: 403 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const tpl = planTemplate(b.templateId);
   if (!tpl) return Response.json({ error: "Unknown template — pick one from the catalog" }, { status: 400 });
   if (!b.studentId) return Response.json({ error: "Missing studentId" }, { status: 400 });
@@ -141,7 +144,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.id || !["accept", "decline"].includes(b.action)) {
     return Response.json({ error: "Needs id and action: accept | decline" }, { status: 400 });
   }
@@ -200,7 +205,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const proposal = await db.roadmapProposal.findUnique({ where: { id: b.id } });
   if (!proposal || proposal.counselorId !== user.id) return Response.json({ error: "Plan not found or not yours" }, { status: 404 });
   if (proposal.status !== "pending") return Response.json({ error: "Only pending plans can be retracted" }, { status: 409 });

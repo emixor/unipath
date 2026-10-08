@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { openVault } from "@/lib/vault-crypto";
+import { readBody } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -109,7 +110,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.docId) return Response.json({ error: "Missing document" }, { status: 400 });
 
   const doc = await db.vaultDoc.findUnique({ where: { id: String(b.docId) } });
@@ -154,7 +157,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   if (!b.id) return Response.json({ error: "Missing review id" }, { status: 400 });
 
   const round = await db.docReview.findUnique({ where: { id: String(b.id) }, include: { doc: true } });
@@ -193,7 +198,9 @@ export async function PATCH(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
 
   if (b.action === "resolve-annotation" || b.action === "reopen-annotation") {
     const ann = await db.docAnnotation.findUnique({
@@ -233,7 +240,9 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const b = await req.json().catch(() => ({}));
+  const _body = await readBody(req, 64000);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
   const ann = await db.docAnnotation.findUnique({ where: { id: String(b.annotationId ?? "") } });
   if (!ann) return Response.json({ error: "Annotation not found" }, { status: 404 });
   if (ann.authorId !== user.id) return Response.json({ error: "Only the author can remove a note" }, { status: 403 });
