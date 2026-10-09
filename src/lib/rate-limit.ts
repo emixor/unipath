@@ -19,6 +19,7 @@ import { db } from "@/lib/db";
 type Decision = { ok: boolean; retryAfter: number };
 
 let lastSweep = 0;
+let lastLimiterFailureLog = 0;
 
 /** Periodically drop expired buckets so the table cannot grow unbounded. */
 async function sweep() {
@@ -53,10 +54,28 @@ export async function rateLimit(key: string, limit: number, windowMs: number): P
     }
     await db.rateLimitBucket.update({ where: { key }, data: { count: { increment: 1 } } });
     return { ok: true, retryAfter: 0 };
-  } catch {
+  } catch (err) {
     // Fail open: a limiter outage must not take the product down. The
     // in-memory heritage had the same property by accident; we keep it on
     // purpose and honestly.
+    //
+    // Fail-open is only acceptable if it is VISIBLE — otherwise a broken
+    // limiter silently disables abuse protection for everyone (external
+    // audit R16-SEC-03). Every storage failure emits one structured,
+    // rate-limited (one per 30s) warning line an operator can alert on.
+    const now = Date.now();
+    if (now - lastLimiterFailureLog > 30_000) {
+      lastLimiterFailureLog = now;
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          component: "rate-limiter",
+          event: "storage_failure_fail_open",
+          detail: err instanceof Error ? err.message : String(err),
+          at: new Date().toISOString(),
+        }),
+      );
+    }
     return { ok: true, retryAfter: 0 };
   }
 }

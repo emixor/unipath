@@ -8,17 +8,22 @@ import { limitOr429 } from "@/lib/rate-limit";
 export const runtime = "nodejs";
 
 /**
- * GET /api/readiness                     → per-application summaries for the radar strip
- * GET /api/readiness?applicationId=X     → full readiness breakdown for ONE application
+ * GET /api/readiness                        → per-application summaries for the radar strip
+ * GET /api/readiness?applicationId=X        → full readiness breakdown for ONE application
+ * GET /api/readiness?universityId=Y         → PRE-SHORTLIST eligibility explorer for a
+ *                                             university, computed against the caller's
+ *                                             own profile (deterministic, tracker-free)
  *
  * Authorization: every application is scoped to the session user at the query
- * level — cross-student readiness is unrepresentable by construction.
+ * level — cross-student readiness is unrepresentable by construction. The
+ * explorer mode reads only the caller's own profile plus public Atlas data.
  */
 export async function GET(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
 
   const applicationId = req.nextUrl.searchParams.get("applicationId");
+  const universityId = req.nextUrl.searchParams.get("universityId");
 
   const student: ReadinessStudent = {
     grades: me.grades,
@@ -26,6 +31,29 @@ export async function GET(req: NextRequest) {
     budgetBand: me.budgetBand,
     field: me.field,
   };
+
+  if (universityId) {
+    // Explorer mode: no tracker required. The synthetic application carries
+    // status "exploring" so tracker-specific checks (vault docs, tasks,
+    // tracked-deadline runway) self-skip in the engine, and the deadline
+    // check becomes an informational on-file fact.
+    const uni = await db.university.findUnique({ where: { id: universityId } });
+    if (!uni) return Response.json({ error: "Not found" }, { status: 404 });
+    const scholarshipCount = await db.scholarship.count({ where: { universityId } });
+    const readinessUni = toReadinessUni(uni as any, scholarshipCount);
+    const syntheticApp: ReadinessApplication = {
+      program: "",
+      degree: "bachelor",
+      status: "exploring",
+      deadline: null,
+    };
+    const ctx: ReadinessContext = { docKinds: [], openTasks: [], mode: "explorer" };
+    const result = computeReadiness(student, readinessUni, syntheticApp, ctx);
+    return Response.json({
+      readiness: result,
+      university: { id: uni.id, name: uni.name },
+    });
+  }
 
   if (applicationId) {
     const app = await db.application.findFirst({
@@ -112,6 +140,7 @@ function toReadinessUni(u: any, scholarshipCount: number): ReadinessUniversity {
     source: u.source,
     verifiedAt: u.verifiedAt ? new Date(u.verifiedAt).toISOString() : null,
     changeLog: parse<{ date: string }[]>(u.changeLog, []),
+    deadlines: parse<{ intake: string; date: string; note?: string }[]>(u.deadlines, []),
     scholarshipCount,
   };
 }

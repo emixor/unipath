@@ -18,17 +18,33 @@ UniPath increases every student's odds of university admission and scholarships 
 
 ## Quickstart
 
+Prerequisites: [Bun](https://bun.com/docs/installation) (1.2+). Docker Compose is optional and ships as a working stack (see below).
+
 ```bash
-# with Docker (recommended for self-hosting)
-docker compose up        # → http://localhost:3000 with seeded data
+# with Docker (recommended for self-hosting — migrations run, demo data seeds on first boot)
+docker compose up --build   # → http://localhost:3000
 
 # locally
-bun install
-bun run db:push          # create the SQLite schema
-bun prisma/seed.ts       # seed 68 universities, 20 scholarships, demo people & feed
-bun run dev              # → http://localhost:3000
-bun run dev              # in ./mini-services/unipath-chat for real-time DMs
+cp .env.example .env        # sets DATABASE_URL to the local SQLite file
+mkdir -p db
+bun install --frozen-lockfile
+bun run db:generate         # generate the Prisma client
+bun run db:push             # sync the schema — non-destructive by default
+bun prisma/seed.ts          # seed 68 universities, 20 scholarships, demo people & feed
+bun run dev                 # → http://localhost:3000
 ```
+
+For real-time DMs in local development, start the chat relay in a second terminal:
+
+```bash
+cd mini-services/unipath-chat
+bun install --frozen-lockfile
+bun run dev                 # chat service on its configured port (3003 by default)
+```
+
+> **Database safety.** `db:push` intentionally does *not* pass Prisma's `--accept-data-loss`. If Prisma reports a potentially destructive schema change, stop, back up `db/custom.db` **together with** `db/vault.key`, inspect the change, and validate it against a disposable database first. For production upgrades use the checked-in migrations (`bun run db:deploy` → `prisma migrate deploy` — forward-only). `bun run db:reset` is destructive and for local development only. Never seed demo data into a database containing real users. Realtime DMs also work without the relay service — the client falls back to UniPath's same-origin relay automatically (useful in Docker/plain-proxy deployments).
+
+More: [production-readiness audit](docs/production-readiness-audit.md) · [product innovation roadmap](docs/product-innovation-roadmap.md) · [architecture](docs/ARCHITECTURE.md) · [security policy](SECURITY.md)
 
 Sign in with a demo account to explore instantly:
 

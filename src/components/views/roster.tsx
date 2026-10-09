@@ -19,6 +19,7 @@ import {
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
   UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw, Route,
   SlidersHorizontal, Plus, ArrowUp, ArrowDown, Lightbulb, ShieldCheck, Save, Trash2 as TrashIcon,
+  FileDown, BadgeCheck as BadgeCheckIcon, CircleCheck, X,
 } from "lucide-react";
 
 /**
@@ -119,10 +120,11 @@ const draftFromTemplate = (id: string): { title: string; quarters: PlanDraftQuar
   return { title: t.name, quarters: t.quarters.map((q) => ({ label: q.label, items: q.items.map(({ label, tag }) => ({ label, tag })) })) };
 };
 
-function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onReview, expanded, onToggle }: {
+function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onReview, onDigest, expanded, onToggle }: {
   s: RosterStudent; me: { id: string; name: string }; onFlag: (flag: string) => void;
   onNote: () => void; onAssign: () => void; onPlan: () => void; onRetract: (taskId: string, studentName: string) => void;
   onReview: (round: ReviewRound) => void;
+  onDigest: () => void;
   expanded: boolean; onToggle: () => void;
 }) {
   const flag = FLAGS.find((f) => f.id === s.flag) ?? FLAGS[0];
@@ -368,10 +370,102 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onRev
         <Button size="sm" variant="secondary" className="h-8 text-[12px]" onClick={onPlan} title="Propose a structured quarter plan — they accept before anything touches their roadmap">
           <Route size={13} /> Share plan
         </Button>
+        <Button size="sm" variant="ghost" className="h-8 text-[12px]" onClick={onDigest} title="Download a portable Markdown status digest for this student (status only — no essay or note content)">
+          <FileDown size={13} /> Digest
+        </Button>
         <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={onToggle} aria-expanded={expanded}>
           {expanded ? "Collapse" : "Details"}
           <ChevronDown size={13} className={cn("transition-transform", expanded && "rotate-180")} />
         </Button>
+      </div>
+    </div>
+  );
+}
+
+type VerificationFlag = {
+  id: string; field: string; message: string; createdAt: string;
+  university: { id: string; name: string; country: string };
+  user: { id: string; name: string; role: string; country: string };
+};
+
+/**
+ * Community data re-verification queue — students flag stale Atlas facts,
+ * the counselor verifies them against the official page, and a confirmation
+ * records the change in the university's changeLog + refreshes verifiedAt.
+ * This is the human step of the provenance chain; nothing auto-edits facts.
+ */
+function VerificationQueue() {
+  const { toast } = useApp();
+  const [flags, setFlags] = useState<VerificationFlag[] | null>(null);
+  const [note, setNote] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = () => api<{ flags: VerificationFlag[] }>("/api/verification")
+    .then((r) => setFlags(r.flags))
+    .catch(() => setFlags([]));
+  useEffect(() => { load(); }, []);
+
+  const close = async (f: VerificationFlag, action: "resolve" | "dismiss") => {
+    setBusyId(f.id);
+    try {
+      await api("/api/verification", { method: "PUT", body: { action, flagId: f.id, note: note[f.id] ?? "" } });
+      setFlags((cur) => (cur ?? []).filter((x) => x.id !== f.id));
+      toast({
+        title: action === "resolve" ? "Confirmed — profile updated" : "Dismissed",
+        body: action === "resolve"
+          ? `${f.university.name}'s verified date is refreshed and the change is in its history. The reporter will be notified.`
+          : "No data change was made; the reporter will be notified.",
+        variant: action === "resolve" ? "success" : "default",
+      });
+    } catch (e: any) {
+      toast({ title: "Could not close the flag", body: e?.message ?? "Try again.", variant: "error" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (flags === null) {
+    return (
+      <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4" role="status" aria-label="Loading verification queue">
+        <div className="h-4 w-48 bg-secondary/50 rounded animate-pulse-soft" />
+      </div>
+    );
+  }
+  if (flags.length === 0) return null;
+
+  return (
+    <div className="border border-accent/35 rounded-xl bg-card px-5 py-4 mb-4">
+      <div className="flex items-center gap-2 mb-3">
+        <BadgeCheckIcon size={14} className="text-accent shrink-0" aria-hidden="true" />
+        <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Data verification queue · {flags.length} open</span>
+        <span className="ml-auto text-[10.5px] text-muted-foreground hidden md:inline">students flag stale facts — you confirm them against the official page</span>
+      </div>
+      <div className="space-y-3">
+        {flags.map((f) => (
+          <div key={f.id} className="border hairline rounded-lg px-4 py-3 bg-secondary/25">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <span className="text-[13px] font-semibold">{f.university.name}</span>
+              <span className="readiness-pill readiness-gap">{f.field}</span>
+              <span className="text-[11px] text-muted-foreground">reported by {f.user.name} ({f.user.role}) · {fmtDate(f.createdAt)}</span>
+            </div>
+            <p className="text-[12.5px] leading-relaxed text-foreground/85 break-words">“{f.message}”</p>
+            <div className="flex flex-wrap items-center gap-2 mt-2.5">
+              <Input
+                value={note[f.id] ?? ""}
+                onChange={(e) => setNote((n) => ({ ...n, [f.id]: e.target.value.slice(0, 600) }))}
+                placeholder="Resolution note (optional on dismiss; becomes the changeLog entry on confirm)"
+                className="flex-1 min-w-[220px] h-8 text-[12px]"
+                aria-label={`Resolution note for ${f.university.name} ${f.field} flag`}
+              />
+              <Button size="sm" className="h-8 text-[12px]" disabled={busyId === f.id} onClick={() => close(f, "resolve")}>
+                <CircleCheck size={13} /> Confirm & refresh verified date
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px]" disabled={busyId === f.id} onClick={() => close(f, "dismiss")}>
+                <X size={13} /> Dismiss
+              </Button>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -806,6 +900,9 @@ export function RosterView() {
             </div>
           )}
 
+          {/* data verification queue — community reports awaiting counselor review */}
+          <VerificationQueue />
+
           {/* desk insights — reflection on your own margin-note history */}
           {(data.insights.notes.total > 0) && (
             <div className="desk-insights border hairline rounded-xl bg-card px-5 py-4 mb-6">
@@ -897,6 +994,7 @@ export function RosterView() {
                   }}
                   onRetract={retractTask}
                   onReview={(round) => openReview(round, s)}
+                  onDigest={() => { window.location.href = `/api/roster?digest=${s.student.id}`; }}
                 />
               ))}
             </div>

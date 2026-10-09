@@ -52,6 +52,73 @@ export async function GET(req: NextRequest) {
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Counselor desk is for counselor or admin roles" }, { status: 403 });
 
+  // ——— Per-student digest export (counselor work product) ———
+  // GET /api/roster?digest=<studentId> → a portable Markdown briefing built
+  // from the same desk data: profile, deadlines, readiness verdict, open
+  // tasks, vault coverage, and open Atlas data flags on their universities.
+  // Scoped to THIS counselor's caseload at the query level.
+  const digestId = req.nextUrl.searchParams.get("digest");
+  if (digestId) {
+    const link = await db.rosterLink.findFirst({
+      where: { counselorId: user.id, studentId: digestId },
+      include: { student: { select: { name: true, country: true, city: true, field: true, stage: true, targetLevel: true, grades: true, tests: true, budgetBand: true } } },
+    });
+    if (!link) return Response.json({ error: "Not in your caseload" }, { status: 404 });
+
+    const [studentApps, openTasks, docKinds, studentUnis] = await Promise.all([
+      db.application.findMany({
+        where: { userId: digestId },
+        include: { university: { select: { id: true, name: true, country: true } } },
+        orderBy: { deadline: "asc" },
+      }),
+      db.task.findMany({ where: { userId: digestId, done: false }, orderBy: { due: "asc" }, take: 20 }),
+      db.vaultDoc.findMany({ where: { userId: digestId }, select: { kind: true } }),
+      db.university.findMany({ where: { id: { in: (await db.application.findMany({ where: { userId: digestId }, select: { universityId: true } })).map((a) => a.universityId) } }, select: { id: true, name: true } }),
+    ]);
+    const openFlags = studentUnis.length
+      ? await db.dataFlag.findMany({ where: { status: "open", universityId: { in: studentUnis.map((u) => u.id) } }, include: { university: { select: { name: true } } } })
+      : [];
+
+    const fmt = (d: Date | string | null) => (d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
+    const now = new Date();
+    const lines: string[] = [];
+    lines.push(`# Caseload digest — ${link.student.name}`);
+    lines.push("");
+    lines.push(`Generated ${now.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })} · UniPath Counselor Desk`);
+    lines.push("");
+    lines.push(`**Profile:** ${link.student.country || "—"}${link.student.city ? ` · ${link.student.city}` : ""} · field: ${link.student.field || "—"} · target: ${link.student.targetLevel || "—"} · stage: ${link.student.stage || "—"} · budget band: ${link.student.budgetBand || "unset"}`);
+    lines.push("");
+    lines.push(`## Applications (${studentApps.length})`);
+    for (const a of studentApps) {
+      const days = a.deadline ? Math.ceil((new Date(a.deadline).getTime() - now.getTime()) / 86400000) : null;
+      lines.push(`- **${a.university.name}** — ${a.program || "program TBD"} (${a.degree}, ${a.intake || "intake TBD"}) · status: ${a.status} · deadline: ${fmt(a.deadline)}${days !== null ? ` (${days}d)` : ""}${a.decision !== "none" ? ` · decision: ${a.decision}` : ""}`);
+    }
+    if (studentApps.length === 0) lines.push("- None tracked yet.");
+    lines.push("");
+    lines.push(`## Open tasks (${openTasks.length})`);
+    for (const t of openTasks) lines.push(`- [ ] ${t.title}${t.due ? ` — due ${fmt(t.due)}` : ""}`);
+    if (openTasks.length === 0) lines.push("- Nothing open.");
+    lines.push("");
+    const kinds = [...new Set(docKinds.map((d) => d.kind))];
+    lines.push(`## Vault coverage`);
+    lines.push(kinds.length ? kinds.map((k) => `\`${k}\``).join(" · ") : "No documents in the vault yet.");
+    lines.push("");
+    if (openFlags.length > 0) {
+      lines.push(`## Open Atlas data flags on their universities`);
+      for (const f of openFlags) lines.push(`- **${f.university.name}** (${f.field}): ${f.message.slice(0, 160)}${f.message.length > 160 ? "…" : ""}`);
+      lines.push("");
+    }
+    lines.push("---");
+    lines.push("_Built from live caseload data. Student work products (essays, notes) are NOT included by design — this digest covers status, not content._");
+
+    return new Response(lines.join("\n"), {
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": `attachment; filename="digest-${link.student.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${now.toISOString().slice(0, 10)}.md"`,
+      },
+    });
+  }
+
   const links = await db.rosterLink.findMany({
     where: { counselorId: user.id },
     include: {

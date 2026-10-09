@@ -79,6 +79,8 @@ model User {
   roommateProfile  RoommateProfile?
   plansReceived    RoadmapProposal[]  @relation("planStudent")
   plansGiven       RoadmapProposal[]  @relation("planCounselor")
+  dataFlags        DataFlag[]         @relation("dataFlagReporter")
+  flagResolutions  DataFlag[]         @relation("dataFlagResolver")
 }
 
 model Session {
@@ -125,6 +127,7 @@ model University {
   scholarships     Scholarship[]
   offers           Offer[]
   roommateProfiles RoommateProfile[]
+  dataFlags        DataFlag[]
 }
 
 model Scholarship {
@@ -616,4 +619,24 @@ model WikiArticle {
   body      String
   updatedAt DateTime @updatedAt
   reviewed  Boolean  @default(true)
+}
+
+/// Community data re-verification: a student flags Atlas data as outdated;
+/// a counselor/admin reviews it and, on confirmation, records the change in
+/// the university's changeLog and refreshes verifiedAt. The honesty chain:
+/// report → human review → provenance update. Never an automated edit.
+model DataFlag {
+  id           String    @id @default(cuid())
+  universityId String
+  university   University @relation(fields: [universityId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation("dataFlagReporter", fields: [userId], references: [id], onDelete: Cascade)
+  field        String    // deadline | tuition | tests | visa | other
+  message      String    // what the student saw on the official page, vs what's on file
+  status       String    @default("open") // open | resolved | dismissed
+  resolution   String    @default("")
+  resolvedBy   String?
+  resolver     User?     @relation("dataFlagResolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  resolvedAt   DateTime?
 }

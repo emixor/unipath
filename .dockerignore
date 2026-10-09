@@ -1,0 +1,22 @@
+# Keep the build context minimal — the image builds from source only.
+.git
+.env
+.env.*
+!.env.example
+db/
+*.db
+*.db-journal
+node_modules
+.next
+dev.log
+server.log
+*.log
+upload/
+tool-results/
+agent-ctx/
+.zscripts/
+skills/
+tsconfig.tsbuildinfo
+docs/
+worklog.md
+LOCAL_REVIEW_HANDOFF.md

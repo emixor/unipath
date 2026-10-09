@@ -69,6 +69,8 @@ export interface ReadinessUniversity {
   /** Recorded profile changes [{date}] — dates drive the re-check nudge. */
   changeLog?: { date: string }[];
   scholarshipCount: number;
+  /** On-file intake deadlines [{intake, date, note}] — used by explorer mode. */
+  deadlines?: { intake: string; date: string; note?: string }[];
 }
 
 export interface ReadinessApplication {
@@ -84,6 +86,15 @@ export interface ReadinessContext {
   /** Open (not done) task titles attached to this application. */
   openTasks: { title: string; due?: string | Date | null }[];
   now?: Date;
+  /**
+   * "application" (default) — readiness of a tracked application: deadline
+   * runway, vault docs and task momentum all count.
+   * "explorer" — pre-shortlist eligibility preview on a university page:
+   * tracker-specific checks (deadline tracking, vault docs, tasks) are
+   * replaced by informational on-file deadline facts. Deterministic in both
+   * modes; the honesty contract is identical.
+   */
+  mode?: "application" | "explorer";
 }
 
 const DAY = 86400000;
@@ -180,7 +191,42 @@ export function computeReadiness(
 
   // — 1. Deadline —
   {
-    if (!app.deadline) {
+    if (ctx.mode === "explorer") {
+      // Pre-shortlist preview: surface the on-file intake deadlines as facts.
+      // Nothing here asks the student to "set" anything — there is no tracker.
+      const onFile = (uni.deadlines ?? [])
+        .map((d) => ({ ...d, at: new Date(d.date) }))
+        .filter((d) => !isNaN(d.at.getTime()))
+        .sort((a, b) => a.at.getTime() - b.at.getTime());
+      const upcoming = onFile.filter((d) => d.at.getTime() >= now.getTime());
+      if (upcoming.length === 0 && onFile.length === 0) {
+        checks.push({
+          id: "deadline",
+          label: "Intake deadlines",
+          status: "unknown",
+          detail: "No intake deadlines are on file for this university.",
+          actions: ["Check the official admissions page for current dates — treat it as the source of truth."],
+        });
+      } else if (upcoming.length === 0) {
+        checks.push({
+          id: "deadline",
+          label: "Intake deadlines",
+          status: "note",
+          detail: `Every deadline on file has passed (latest was ${fmtDate(onFile[onFile.length - 1].date)}). The next intake's dates may not be published yet.`,
+          actions: ["Verify the next intake on the official page before planning around this university."],
+        });
+      } else {
+        const next = upcoming[0];
+        const days = daysUntilDate(next.date, now);
+        checks.push({
+          id: "deadline",
+          label: "Intake deadlines",
+          status: "ok",
+          detail: `Next on file: ${fmtDate(next.date)}${next.note ? ` (${next.note})` : ""}${next.intake ? ` — ${next.intake}` : ""}, ${days} day${days === 1 ? "" : "s"} away.${upcoming.length > 1 ? ` ${upcoming.length - 1} more date${upcoming.length - 1 === 1 ? "" : "s"} on file.` : ""}`,
+          actions: [],
+        });
+      }
+    } else if (!app.deadline) {
       checks.push({
         id: "deadline",
         label: "Application deadline",
@@ -535,13 +581,21 @@ export function computeReadiness(
 }
 
 function buildVerdict(counts: { ok: number; note: number; gap: number; unknown: number }, status: string, stale: boolean): string {
-  if (["submitted", "decision"].includes(status)) {
-    return `Submitted and tracked. ${counts.gap > 0 ? `${counts.gap} item${counts.gap === 1 ? "" : "s"} still deserve attention — deadlines don't stop at submission.` : "Nothing outstanding on this file."}${stale ? " The university's data is over a year old — re-verify anything decision-critical." : ""}`;
-  }
   const parts: string[] = [];
   if (counts.gap > 0) parts.push(`${counts.gap} gap${counts.gap === 1 ? "" : "s"} to close`);
   if (counts.unknown > 0) parts.push(`${counts.unknown} unknown${counts.unknown === 1 ? "" : "s"} to resolve`);
   if (counts.note > 0) parts.push(`${counts.note} note${counts.note === 1 ? "" : "s"} worth reading`);
+  if (status === "exploring") {
+    // Pre-shortlist preview: no tracker exists, so the standard
+    // momentum/deadline language would be wrong. Keep the honest map.
+    const base = parts.length > 0
+      ? `${parts.join(" · ")} — based on what's on file for this university and your profile.`
+      : "Everything on file checks out against your profile.";
+    return `${base} This is a pre-shortlist check, not a prediction — shortlist the university to track the full readiness picture.`;
+  }
+  if (["submitted", "decision"].includes(status)) {
+    return `Submitted and tracked. ${counts.gap > 0 ? `${counts.gap} item${counts.gap === 1 ? "" : "s"} still deserve attention — deadlines don't stop at submission.` : "Nothing outstanding on this file."}${stale ? " The university's data is over a year old — re-verify anything decision-critical." : ""}`;
+  }
   if (parts.length === 0) return "Everything on file checks out — keep the momentum, and verify the final details on the official site before submitting.";
   return `${parts.join(" · ")}. None of this is a prediction — it's a map of what you can still control.`;
 }

@@ -1,0 +1,36 @@
+# UniPath — one-command self-hosting.
+#
+#   docker compose up --build     → http://localhost:3000 (seeded demo data)
+#   SEED_DEMO=false docker compose up --build   # never seed an existing DB
+#
+# The SQLite database and the vault key persist together in the `unipath-data`
+# volume; `docker compose down` keeps them, `docker compose down -v` removes
+# them. Realtime DMs work out of the box: the client falls back to UniPath's
+# same-origin relay (/api/socket-relay) when no XTransformPort gateway is
+# present, so no second service is required.
+
+services:
+  app:
+    build: .
+    image: unipath:latest
+    ports:
+      - "${UNIPATH_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      # SQLite file inside the volume-mounted directory (symlinked to /app/db
+      # by the entrypoint so the vault key lands in the same volume).
+      DATABASE_URL: file:/app/db/custom.db
+      # Explicit vault key is optional — omit it and the app generates
+      # db/vault.key inside the volume on first boot. If you set one, it must
+      # stay stable across container replacements.
+      # UNIPATH_VAULT_KEY: ${UNIPATH_VAULT_KEY}
+      # Demo data on first boot. NEVER leave this enabled against a volume
+      # that holds real users (the entrypoint skips seeding a non-empty DB,
+      # but the safe habit is to disable it explicitly).
+      SEED_DEMO: ${SEED_DEMO:-true}
+    volumes:
+      - unipath-data:/data
+    restart: unless-stopped
+
+volumes:
+  unipath-data:

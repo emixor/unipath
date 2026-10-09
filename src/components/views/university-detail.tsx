@@ -5,8 +5,170 @@ import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
 import { PullQuote, Stat } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag } from "lucide-react";
 import type { University, Scholarship } from "@/lib/types";
+
+const EXPLORER_STATUS_META: Record<string, { word: string; cls: string; icon: any }> = {
+  ok: { word: "on file", cls: "bg-primary/12 text-primary border-primary/30", icon: CircleCheck },
+  note: { word: "note", cls: "bg-accent/12 text-accent border-accent/30", icon: CircleAlert },
+  gap: { word: "gap", cls: "bg-accent/18 text-accent border-accent/40", icon: CircleAlert },
+  unknown: { word: "unknown", cls: "border-dashed text-muted-foreground", icon: CircleDashed },
+};
+
+const FLAG_FIELDS = [
+  { value: "deadline", label: "Deadline" },
+  { value: "tuition", label: "Tuition / costs" },
+  { value: "tests", label: "Requirements" },
+  { value: "visa", label: "Visa notes" },
+  { value: "other", label: "Something else" },
+];
+
+/** Community re-verification entry point: report stale Atlas data. */
+function ReportOutdated({ uni }: { uni: University }) {
+  const { toast } = useApp();
+  const [open, setOpen] = useState(false);
+  const [field, setField] = useState("deadline");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api("/api/verification", { method: "POST", body: { universityId: uni.id, field, message } });
+      toast({ title: "Flagged for review", body: "A counselor will verify it against the official page — you'll hear back either way.", variant: "success" });
+      setOpen(false);
+      setMessage("");
+    } catch (e: any) {
+      toast({ title: "Not sent", body: e?.message ?? "Try again in a moment." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
+          <Flag size={11} aria-hidden="true" /> Report outdated info
+        </button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle className="font-display flex items-center gap-2"><Flag size={15} className="text-accent" /> Report outdated info — {uni.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            The Atlas is community-maintained and can drift. Tell us what the official page says — a counselor verifies every report, and confirmed updates refresh the profile's verified date.
+          </p>
+          <div>
+            <label htmlFor="flag-field" className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1.5">What's outdated?</label>
+            <select
+              id="flag-field"
+              value={field}
+              onChange={(e) => setField(e.target.value)}
+              className="w-full rounded-lg border hairline bg-card px-3 py-2 text-sm"
+            >
+              {FLAG_FIELDS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="flag-message" className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1.5">
+              What does the official page say? <span className="normal-case font-normal">({message.trim().length}/600, min 20)</span>
+            </label>
+            <textarea
+              id="flag-message"
+              value={message}
+              onChange={(e) => setMessage(e.target.value.slice(0, 600))}
+              rows={4}
+              placeholder={`e.g. The ${uni.website ? "official site" : "admissions page"} lists the Fall intake deadline as March 1, not January 15.`}
+              className="w-full rounded-lg border hairline bg-card px-3 py-2 text-sm leading-relaxed"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button size="sm" disabled={busy || message.trim().length < 20} onClick={submit}>
+              {busy ? "Sending…" : "Send report"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Pre-shortlist eligibility check — deterministic, tracker-free, honest. */
+function EligibilityExplorer({ uni }: { uni: University }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const run = () => {
+    setLoading(true); setErr(false);
+    api<{ readiness: any }>(`/api/readiness?universityId=${uni.id}`)
+      .then((r) => setData(r.readiness))
+      .catch(() => setErr(true))
+      .finally(() => setLoading(false));
+  };
+
+  return (
+    <div className="rounded-2xl border hairline bg-card p-5">
+      <h2 className="font-display text-lg font-semibold mb-2 flex items-center gap-2"><ShieldCheck size={16} className="text-primary" /> Eligibility explorer</h2>
+      <p className="text-[13px] leading-relaxed text-muted-foreground mb-4">
+        A deterministic check of what's on file — your profile against this university's recorded requirements. Statuses only, never predictions.
+      </p>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (v && !data && !loading) run(); }}>
+        <DialogTrigger asChild>
+          <Button size="sm" variant="outline" className="w-full"><ShieldCheck size={14} className="mr-1.5" /> Check your fit</Button>
+        </DialogTrigger>
+        <DialogContent className="max-w-lg" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2"><ShieldCheck size={16} className="text-primary" /> Your fit — {uni.name}</DialogTitle>
+          </DialogHeader>
+          {!data ? (
+            <div className="space-y-2 py-2" role="status" aria-label="Checking your fit">
+              {[0, 1, 2, 3].map((i) => <div key={i} className="h-10 rounded-lg bg-secondary/50 animate-pulse-soft" />)}
+              {err && <p className="text-sm text-destructive">Couldn't load the check. Close and try again.</p>}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-[13px] leading-relaxed text-foreground/90">{data.verdict}</p>
+              <div className="space-y-2.5 max-h-[46vh] overflow-y-auto pr-1 readiness-scroll">
+                {data.checks.map((c: any) => {
+                  const meta = EXPLORER_STATUS_META[c.status] ?? EXPLORER_STATUS_META.unknown;
+                  const Icon = meta.icon;
+                  return (
+                    <div key={c.id} className={`readiness-row readiness-${c.status}`}>
+                      <div className="flex items-center gap-2 mb-1">
+                        <Icon size={14} className="shrink-0" aria-hidden="true" />
+                        <span className="text-[12px] font-semibold uppercase tracking-wider">{c.label}</span>
+                        <span className={`readiness-pill ${meta.cls} ml-auto`}>{meta.word}</span>
+                      </div>
+                      <p className="text-[13px] leading-relaxed text-foreground/85">{c.detail}</p>
+                      {c.actions.length > 0 && (
+                        <ul className="mt-1.5 space-y-1">
+                          {c.actions.map((x: string, i: number) => <li key={i} className="text-[12px] text-muted-foreground flex gap-1.5"><span className="text-accent shrink-0" aria-hidden="true">→</span>{x}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className={`rounded-lg px-3.5 py-2.5 text-[11.5px] leading-relaxed ${data.provenance.stale ? "readiness-stale-banner" : "bg-secondary/50 text-muted-foreground"}`}>
+                {data.provenance.stale ? (
+                  <><b>Stale data warning:</b> this profile was last verified {data.provenance.staleDays} days ago. Confirm requirements on the official site before relying on them.</>
+                ) : (
+                  <>Checked against: {data.provenance.source} · last verified {fmtDate(data.provenance.verifiedAt)} · deterministic rules, no admission probability.</>
+                )}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
 
 export function UniversityDetail({ id }: { id: string }) {
   const { go, compareIds, toggleCompare, toast } = useApp();
@@ -145,6 +307,8 @@ export function UniversityDetail({ id }: { id: string }) {
 
         {/* ——— Cost rail ——— */}
         <aside className="space-y-6">
+          <EligibilityExplorer uni={uni} />
+
           <div className="rounded-2xl border hairline bg-card p-5 card-shadow">
             <h2 className="font-display text-lg font-semibold mb-4">Financial reality check</h2>
             <div className="space-y-3">
@@ -198,6 +362,8 @@ export function UniversityDetail({ id }: { id: string }) {
         )}
         <span aria-hidden="true">·</span>
         <span>Community-maintained, non-authoritative — always confirm with the university before acting.</span>
+        <span aria-hidden="true">·</span>
+        <ReportOutdated uni={uni} />
       </footer>
     </div>
   );
