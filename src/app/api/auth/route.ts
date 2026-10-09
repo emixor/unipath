@@ -154,8 +154,36 @@ export async function POST(req: NextRequest) {
     if (!email.endsWith(DEMO_DOMAIN)) {
       return Response.json({ error: "Demo doors are only for UniPath's published demo accounts." }, { status: 403 });
     }
-    const user = await db.user.findUnique({ where: { email } });
-    if (!user) return Response.json({ error: "Demo account not found" }, { status: 404 });
+    let user = await db.user.findUnique({ where: { email } });
+    if (!user) {
+      // Fresh deployment without provisioned demo data: self-provision once
+      // (strict empty-database gate inside ensureSeeded; never touches a
+      // populated DB) and retry the lookup. Covers hosts whose deploy
+      // pipeline has no seed step.
+      try {
+        const total = await db.user.count();
+        if (total === 0) {
+          const { ensureSeeded } = await import("@/lib/seed");
+          await ensureSeeded();
+          user = await db.user.findUnique({ where: { email } });
+        }
+      } catch (e) {
+        console.error("[auth] demo self-provision failed:", e);
+        return Response.json(
+          { error: "Demo data is still being provisioned — try again in a moment." },
+          { status: 503 },
+        );
+      }
+    }
+    if (!user) {
+      return Response.json(
+        {
+          error: "Demo account not found",
+          hint: "Fresh deployments self-seed on first boot; otherwise run `bun prisma/seed.ts` (SEED_DEMO=true in Docker).",
+        },
+        { status: 404 },
+      );
+    }
     const { token, expiresAt } = await start(user.id);
     return Response.json({ user: serializeUser(user, true) }, { headers: { "Set-Cookie": sessionCookie(token, expiresAt) } });
   }

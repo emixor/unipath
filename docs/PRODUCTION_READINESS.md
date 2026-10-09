@@ -77,3 +77,22 @@ The app was deployed to public URLs (production build + a dev-mode mirror) and r
 2. Restore drill (SQLite + vault.key) on deploy-capable hardware.
 3. Accessibility deep pass (axe) + real-device performance metrics.
 4. Structured logging / basic observability.
+
+## Round 19 — deployed-URL verification (redeployed URL A + mirror + local)
+
+**Scope:** full QA of the redeployed production URL (`g1r1v8a69mu1-d.space-z.ai`), the public preview mirror, and localhost; fixes for everything found.
+
+**Findings & status**
+- ✅ URL A now serves the R18 tree in production: nonce-CSP with full hydration (15/15 scripts nonced, `window.next` live, zero console errors), HSTS present, `/reset` route live, signup → 4-step onboarding → dashboard works end-to-end on the empty DB, throwaway account created **and deleted** (`DELETE /api/account` confirm-gate verified in production).
+- ❌→**fixed in-tree, redeploy required** — URL A's database was empty (platform deploy pipeline has no seed step): all demo doors 404. PATCH-26 adds self-provisioning demo data (boot hook + lazy demo-door fallback + strict empty-DB gate + `db/.unipath-seeded` data-loss tripwire). After redeploy, first boot self-provisions.
+- ⚠️ Sandbox dev-server wedge (mid-round): the Turbopack dev process spun at ~92% CPU accepting but never answering requests — this took the public preview mirror down with it (the mirror proxies to this sandbox's dev server). `kill + restart` recovered it; both URLs healthy after. Dev-runtime-only fragility; the production standalone build (`next start` / Docker) is the supported serving path.
+- ⚠️ Mirror B briefly unreachable was **this wedge**, not an app defect — re-verified fully green afterwards (hydration 39/39 nonced scripts, demo login, like toggle write over public HTTPS, relay `live — connected`, DM cross-URL persistence, Tasks tab, zero console errors).
+
+**Verification evidence (this round)**
+- Local golden-path sweep: demo login; TasksBoard subtask toggle round-trip (PATCH-24); readiness → Turn into tasks ("Added 3", DB 12→15 tasks, second run no dupes); profile-strength audit (LLM, 7 weighted factors + narrative); essay coach (LLM rubric 6.4/10, "feedback only — never a rewrite"); DM send via relay (`live — connected`); scholarship compare (honest rows); wellbeing check-in update persisted (mood 3→5, updatedAt verified); community like 112→113; Ember dark theme `rgb(21,21,26)`; 375 px × 7 views scrollWidth exactly 375; zero console errors throughout.
+- API negative battery (local): SEC-001 `role` escalation 400 (PATCH+PUT), protected fields 400, invalid enum 400, legit `bio` PUT 200 (PATCH is settings-only by design — "Nothing to update" for wrong-verb probes is correct); CSRF matrix 400/403/400/403; SEC-003 `{}` guards 400 ×8; unauth 401 on private endpoints (posts/universities 200 unauth = public reads by design); student → roster/verification-queue 403; malformed JSON 400; 2.1 MB body 413.
+- Fresh-DB provisioning E2E ×2 on throwaway databases (idempotent, no dupes); marker tripwire E2E; 52/52 tests; lint + tsc strict clean.
+
+**Operator takeaways**
+- Deployments *must* either ship a seeded database or allow the boot hook to provision one; `UNIPATH_BOOT_SEED=false` for real-data installs.
+- If logs ever show `REFUSING to auto-seed`, treat it as a data-loss incident, not a bug.

@@ -132,3 +132,24 @@ Every security fix carries a reproducible probe (commands inline in `SECURITY_FI
 | R16-13 | Wellbeing check-in update saves; partner-radar toast; dark Ember theme applies (#15151A) | PASS |
 | R16-14 | 375px sweep ×7 key views: scrollWidth exactly 375 | PASS |
 | R16-15 | Gates: ESLint clean, tsc strict clean, 27/27 tests | PASS |
+
+## Round 19 — redeployed URL A + mirror + local (full sweep)
+
+| # | Check | Result |
+|---|-------|--------|
+| R19-01 | URL A headers (redeployed): nonce-CSP, HSTS, nosniff, DENY, Referrer-Policy | PASS (HSTS = R18 SEC-004 confirmed in production) |
+| R19-02 | URL A hydration: `window.next` live, 15/15 scripts nonced, no boot splash, zero console errors | PASS (PATCH-23 confirmed in production) |
+| R19-03 | URL A demo doors | **FAIL → PATCH-26** — `404 Demo account not found`; root cause: platform deploy has no seed step; self-provisioning fix in-tree, **redeploy required** |
+| R19-04 | URL A signup → 4-step onboarding → dashboard (real account on empty DB) | PASS, zero console errors |
+| R19-05 | URL A account deletion (`DELETE /api/account` + confirm gate) + login rejected after (401) | PASS |
+| R19-06 | Mirror B hydration + headers over public gateway | PASS (39/39 nonced scripts) |
+| R19-07 | Mirror B demo login (public HTTPS, gateway-hosted) | PASS |
+| R19-08 | Mirror B write ops: like toggle over public origin | PASS (113→112 toggle-off, shared DB) |
+| R19-09 | Mirror B relay status + DM sent on localhost visible cross-URL | PASS (`live — connected`) |
+| R19-10 | Mirror B Command Center Tasks tab (no crash, real content) | PASS |
+| R19-11 | Local golden path: login, subtask toggle round-trip, readiness→tasks (12→15, no dupes), audit LLM, essay coach rubric (6.4/10, refuses rewrite), DM, compare, check-in persist (mood 3→5), like, Ember #15151A | PASS all |
+| R19-12 | 375px sweep ×7 views (Dashboard/Command Center/Roadmap/Universities/Scholarships/Community/Messages) | PASS (scrollWidth exactly 375) |
+| R19-13 | API negatives: SEC-001 escalation (PATCH+PUT) 400; protected fields 400; enum 400; CSRF matrix 400/403/400/403; SEC-003 `{}` 400 ×8; unauth 401; roster/queue 403; malformed 400; 2.1MB 413 | PASS all |
+| R19-14 | Fresh-DB provisioning E2E ×2 (idempotent, no dupes) + marker tripwire E2E | PASS |
+| R19-15 | Gates: ESLint clean, tsc strict clean, 52/52 tests | PASS |
+| R19-16 | Sandbox dev wedge incident (92% CPU, took mirror B down; kill+restart recovered) | DOCUMENTED — dev-runtime fragility; production path is standalone/Docker |

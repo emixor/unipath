@@ -429,3 +429,26 @@ Work Log (in progress):
 - FUNC-002 (P3): real CSV branch in export (Content-Type/Disposition, quoting) + honest relabel pending in settings UI.
 - UX-001 (P3): UserBlock + Report models (migration 3_user_safety), messages block/unblock/report actions (rate-limited 5/hr, never throttled by DM limiter), bidirectional block gate on send + conversation GET, blocked pairs excluded from conversation list, moderation queue on roster ?reports=1 + resolve-report action (counselor/admin only).
 - Probe hygiene: all throwaway accounts deleted via DELETE /api/account (cascade confirmed).
+
+---
+Task ID: 19
+Agent: Z.ai Code (main)
+Task: Comprehensive deployed-version QA (redeployed URL A + preview mirror B) + local environment; fix everything found.
+
+Work Log:
+- Baseline re-established (lint/tsc/tests/relay/dev all green); worklog R17/R18 reviewed; R18 fixes confirmed in-tree.
+- HTTP probes: URL A now serves the R18 tree (nonce-CSP hydration ✓, HSTS ✓, /reset ✓); mirror B hung → diagnosed as THIS sandbox's dev server wedged at 92% CPU (mirror proxies to it). Kill+restart recovered; both URLs green.
+- P0 on URL A: empty production database → demo doors 404 (`Demo account not found`). Verified via fetch-hook in live browser (404 + body captured). Signup path fully works (created account → 4-step onboarding → dashboard → confirm-gated delete → 401 re-login).
+- PATCH-26 (fix): seed dataset → importable `src/lib/seed.ts` (runSeed/ensureSeeded/decideSeedAction), boot hook `src/instrumentation.ts` (seed-if-empty at server start), lazy demo-door provisioning fallback in `/api/auth` (503 while provisioning; 404 gains operator hint), README contract, Docker entrypoint aligned.
+- Data-loss tripwire: `db/.unipath-seeded` marker written on successful seed; empty-DB-with-marker → runtime AND entrypoint refuse to silently refill, log loud data-loss warning. Added after `db/custom.db` was found empty pre-boot-seed (cause undetermined, no repo code path can wipe; suspected deploy-pipeline side effect; loss bounded to QA-probe drift; 12 demo personas regenerated idempotently; vault key unrotated, 4/4 docs decrypt).
+- Local browser sweep (Amara): login; subtask toggle round-trip; readiness→Turn into tasks ("Added 3", 12→15 DB tasks, no dupes on re-run); profile audit LLM; essay coach rubric 6.4/10 + no-rewrite; DM via relay (`live — connected`); compare; check-in persist (mood 3→5, updatedAt verified); like 112→113; Ember #15151A; 375px ×7 exactly 375; zero console errors.
+- Mirror B public suite: hydration 39/39 nonced, demo login, like write over public HTTPS, relay live, local-sent DM visible cross-URL, Tasks tab, zero errors. URL A: full signup journey + account deletion verified, zero errors.
+- API negative battery: SEC-001 escalation 400 (PATCH+PUT), protected fields 400, enum 400, legit bio PUT 200; CSRF matrix 400/403/400/403; SEC-003 {} 400 ×8; unauth 401; roster/verify-queue 403; malformed 400; 2.1MB 413.
+- Docs: PATCH-26, PRODUCTION_READINESS R19 section, QA_MATRIX R19-01…16, engineering-execution-log R19, README self-provisioning section.
+- Gates final: lint 0 · tsc strict 0 · 52/52 tests · secret-scan 0 (189 files) · fresh-DB provisioning E2E ×2 · marker E2E.
+
+Stage Summary:
+- Production URL A: all R18 fixes live; remaining gap = unseeded DB → PATCH-26 self-provisioning (needs one more redeploy, then first boot self-provisions demo data).
+- Mirror B: fully green end-to-end.
+- Key decisions: provisioning is additive-only + strictly gated (never touches populated DBs, UNIPATH_BOOT_SEED=false opt-out); tripwire over silent refill (detecting data loss beats masking it); PATCH vs PUT verb split documented (PATCH = settings toggles only).
+- Next-phase priorities: redeploy URL A; investigate dev-wedge root cause if it recurs (Turbopack dev); watch the REFUSING-to-seed log line as a data-loss signal.

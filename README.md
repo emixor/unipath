@@ -34,6 +34,15 @@ bun prisma/seed.ts          # seed 68 universities, 20 scholarships, demo people
 bun run dev                 # → http://localhost:3000
 ```
 
+> **Self-provisioning demo data.** A deployment that boots with an *empty* database
+> provisions the demo dataset automatically (boot hook + on-demand fallback behind the
+> demo doors), so the front door never 404s. Safety rails: it fires only when the user
+> table is exactly empty; it never touches a populated database; `UNIPATH_BOOT_SEED=false`
+> disables it entirely; and after the first successful seed a `db/.unipath-seeded` marker
+> is written — if the database is ever found empty *with* the marker present, the runtime
+> and the Docker entrypoint **refuse to silently refill** and log a loud data-loss warning
+> instead (delete the marker deliberately to re-provision).
+
 For real-time DMs in local development, start the chat relay in a second terminal:
 
 ```bash

@@ -50,3 +50,26 @@ Round-by-round record of what was actually executed, observed, and changed. Hist
 1. `docker compose up --build` smoke on a Docker host (closes §9.2).
 2. axe + Lighthouse pass on real hardware (closes §9.3).
 3. If ever pushed to a shared remote: history rewrite per §9.1 before/with the push.
+
+## Round 19 — 2026-10-09 — deployed-URL verification round (redeployed URL A, mirror, local)
+
+### Input
+- User redeployed the production URL and requested the full deployed-version QA suite (URL A + preview mirror) plus local verification.
+
+### Baseline
+- lint 0 · tsc strict 0 · 47/47 tests · relay up · local 200. Worklog R17/R18 state read; R18 fixes confirmed in-tree (commit `0033ad7`).
+
+### Executed
+1. HTTP probes: URL A serves the R18 tree in production (nonce-CSP + **HSTS**, `/reset` live); mirror B unresponsive at TLS-connect-but-no-response level.
+2. **Incident:** local dev server found wedged (92% CPU, 1.25 GB RSS, accepting-never-answering) — the mirror proxies to it, hence its outage. `kill -9` + clean restart recovered everything; both URLs green after. Dev-runtime fragility documented; standalone/Docker remains the supported serving path.
+3. **P0 on URL A:** database empty (platform deploy has no seed step) → every demo door 404, Atlas empty. Signup path fully verified instead (account → 4-step onboarding → dashboard → delete account via confirm-gated `DELETE /api/account`; login then 401).
+4. **PATCH-26:** seed dataset → importable module (`src/lib/seed.ts`), boot hook (`src/instrumentation.ts`), lazy demo-door provisioning fallback in `/api/auth` (503 while provisioning, operator hint on 404), `db/.unipath-seeded` data-loss tripwire wired into runtime + Docker entrypoint, README contract section.
+5. **Data-loss incident:** `db/custom.db` discovered empty immediately before the first boot-seed (rows' createdAt proves full re-provision at 20:53). Cause undetermined — no repo code path can empty the DB; suspected external deploy-pipeline side effect. Loss bounded to QA-probe drift (readiness tasks/DM/like/check-in artifacts from earlier rounds); all 12 demo personas + datasets regenerated idempotently; vault key unrotated (4/4 docs decrypt). Motivated the tripwire above.
+6. Local browser golden-path sweep (11 flows, zero console errors) + 375px ×7; mirror B public-gateway suite (hydration, login, writes, relay, cross-URL persistence); API negative battery (SEC-001/003, CSRF, unauth, IDOR, malformed, payload cap).
+
+### Verification
+- 52/52 tests (9 new gate tests) · lint 0 · tsc strict 0 · fresh-DB provisioning E2E ×2 · marker E2E · negative battery green · vault decrypt 4/4.
+
+### Residuals / next
+- **Redeploy URL A** to carry PATCH-23/24/25/26 (demo doors self-provision on first boot after redeploy).
+- Dev-wedge root cause unknown (Turbopack dev); watch for recurrence, prefer production serving for any long-lived public URL.

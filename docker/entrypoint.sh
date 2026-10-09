@@ -28,9 +28,11 @@ if [ "${SEED_DEMO:-true}" = "true" ]; then
     const db = new PrismaClient();
     db.user.count().then((n) => { console.log(n); process.exit(0); }).catch(() => process.exit(0));
   ")
-  if [ "$USER_COUNT" = "0" ]; then
+  if [ "$USER_COUNT" = "0" ] && [ ! -f "${DATA_DIR:-/data}/db/.unipath-seeded" ]; then
     echo "[unipath] empty database — seeding demo data (SEED_DEMO=true)"
     bun prisma/seed.ts
+  elif [ "$USER_COUNT" = "0" ]; then
+    echo "[unipath] REFUSING to auto-seed: database is empty but db/.unipath-seeded exists — this is a data-loss signature, not a fresh install. Investigate before re-provisioning."
   else
     echo "[unipath] database has $USER_COUNT users — skipping seed"
   fi
