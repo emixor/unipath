@@ -64,3 +64,30 @@ Every material change: issue → root cause → change → files → verificatio
 - `scripts/codemod-body-caps.ts` (one-shot, kept as record of the cap map).
 - Probe suite: every finding's curl/node commands are reproducible as written (see SECURITY_FINDINGS.md).
 - Audit deliverables: `docs/AUDIT_REPORT.md`, `docs/SECURITY_FINDINGS.md`, `docs/QA_MATRIX.md`, `docs/PRODUCTION_READINESS.md`, this file.
+
+## PATCH-10 · Empty-database P0 (R14-01)
+- **Root cause:** db file recreated without reseed; seed not wired into any startup/restore path. Every auth/demo/Atlas query hit zero rows.
+- **Change:** reseeded (68 unis / 20 scholarships / 12 personas / vault sealed); PRODUCTION_READINESS deploy runbook now names `db:push` **+ `bun prisma/seed.ts`** as mandatory post-restore steps.
+- **Verified:** demo login 200; university count 68; golden path green in browser.
+- **Regression risk:** none (data operation only). Residual: seed-on-restore is a documented operator step, not automation — flagged in runbook.
+
+## PATCH-11 · Readiness engine + API (R14 features)
+- **Change:** `src/lib/readiness.ts` (pure deterministic engine; ok/note/gap/unknown contract; test-line parser with alternative-exam handling) + `src/app/api/readiness/route.ts` (single-app and summary modes, ownership-scoped queries).
+- **Verified:** 27 bun tests (incl. anti-fabrication guards); authz probes unauth 401 / own 200 / bogus 404 / cross-student 404; live Oxford dialog renders all four statuses.
+- **Regression risk:** low — additive endpoints; dashboard untouched except additive `radar` payload.
+
+## PATCH-12 · Radar stage-selection + duplicate-key fixes (R14-02, R14-03)
+- **Root cause 1:** stage loop iterated loosest-first → `stageFor(14)` returned t30. **Fix:** tightest-window iteration; boundary tests.
+- **Root cause 2:** repeated manual requirement lines produced duplicate check ids → React key crash. **Fix:** `tests-manual`, `-2`, `-3`… + id-uniqueness regression test.
+- **Verified:** console clean on Oxford (2 manual lines); 27/27 tests.
+- **Regression risk:** none — both covered by tests.
+
+## PATCH-13 · Mobile overflow fixes (R14-04/05/06)
+- **Change:** Command Center TabsList → scrollable rail (`.tab-scroll`); Messages grid children `min-w-0` + `break-words` on DM bubbles; dashboard radar cards/actions wrapped in shrinkable spans.
+- **Verified:** 10-view walk at 375px → scrollWidth 375 everywhere; desktop unchanged (1280).
+- **Regression risk:** low; tab rail keeps keyboard scrollability (hidden scrollbar by design).
+
+## PATCH-14 · Provenance layer + deadline radar
+- **Change:** `University.verifiedAt` (PRISMA_REV 12; db:push), deterministic seed (7 stale >365d), stale banner + provenance footer on university detail, "Data verified" row in Compare, `src/lib/deadline-radar.ts` wired into `/api/dashboard` (failure-isolated try/catch) with dedupe-ref notifications.
+- **Verified:** Cambridge (506d) shows banner + footer; Compare shows "(STALE)"; 3 repeated dashboard loads → 4 unique deadline notifications, 0 duplicates.
+- **Regression risk:** low; seed re-run resets verifiedAt dates by design (documented).

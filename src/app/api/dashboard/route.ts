@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, serializeUser } from "@/lib/server-utils";
+import { scanDeadlines } from "@/lib/deadline-radar";
 
 export const runtime = "nodejs";
 
@@ -43,6 +44,15 @@ export async function GET(req: NextRequest) {
     if (gap >= 3) wellbeingNudge = { days: gap };
   }
 
+  // Deadline radar: idempotent stage notifications + watchlist for the strip.
+  let radar: Awaited<ReturnType<typeof scanDeadlines>>["radar"] = [];
+  try {
+    radar = (await scanDeadlines(me.id)).radar;
+  } catch {
+    // The radar must never take the dashboard down — absence of reminders is
+    // recoverable, a broken dashboard is not.
+  }
+
   const withDeadlines = applications.filter((a) => a.deadline);
   const next14 = withDeadlines.filter((a) => {
     const d = Math.ceil((a.deadline!.getTime() - Date.now()) / 86400000);
@@ -73,6 +83,7 @@ export async function GET(req: NextRequest) {
       badges: badges.map((b) => ({ code: b.code, earnedAt: b.earnedAt })),
     },
     urgent,
+    radar,
     deadlineAlert: next14.length >= 3 ? { count: next14.length, window: 14, order: next14.map((a) => ({ name: a.university.name, deadline: a.deadline!.toISOString() })) } : null,
     offerNudge: pendingOffers.length ? { university: pendingOffers[0].university.name, decideBy: pendingOffers[0].decideBy?.toISOString() ?? null } : null,
     pact: activePact ? (() => {

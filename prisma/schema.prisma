@@ -117,6 +117,7 @@ model University {
   avgGpa           Float             @default(0) // normalized 4.0 of admitted cohort
   avgSat           Int               @default(0) // 0 = not used
   source           String            @default("Wikidata + univ.cc (WHED)")
+  verifiedAt       DateTime? // when this profile's facts were last human-checked (null = never)
   applications     Application[]
   scholarships     Scholarship[]
   offers           Offer[]

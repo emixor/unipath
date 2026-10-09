@@ -78,6 +78,7 @@ export type University = {
   livingCost: number; currency: string; languages: string[]; fields: string[];
   deadlines: { intake: string; date: string; note: string }[]; tests: string[];
   visaNotes: string; lat: number; lng: number; ranking: number; avgGpa: number; avgSat: number;
+  source?: string; verifiedAt?: string | null;
   scholarshipCount?: number;
 };
 

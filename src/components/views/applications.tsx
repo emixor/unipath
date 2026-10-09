@@ -11,8 +11,91 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck } from "lucide-react";
+import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck, ShieldCheck, Info } from "lucide-react";
 import type { Application, Task } from "@/lib/types";
+
+// ————— Readiness check (deterministic, explainable — never a prediction) —————
+
+type ReadinessCheck = { id: string; label: string; status: "ok" | "note" | "gap" | "unknown"; detail: string; actions: string[] };
+type ReadinessData = {
+  checks: ReadinessCheck[];
+  counts: { ok: number; note: number; gap: number; unknown: number };
+  verdict: string;
+  provenance: { source: string; verifiedAt: string | null; stale: boolean; staleDays: number | null };
+};
+
+const STATUS_META: Record<ReadinessCheck["status"], { icon: any; cls: string; word: string }> = {
+  ok: { icon: CheckCircle2, cls: "readiness-ok", word: "on file & fine" },
+  note: { icon: Info, cls: "readiness-note", word: "context" },
+  gap: { icon: AlertTriangle, cls: "readiness-gap", word: "gap" },
+  unknown: { icon: Info, cls: "readiness-unknown", word: "unknown" },
+};
+
+function ReadinessDialog({ a }: { a: Application }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<ReadinessData | null>(null);
+  const [err, setErr] = useState(false);
+
+  useEffect(() => {
+    if (!open || data || err) return;
+    api<{ readiness: ReadinessData }>(`/api/readiness?applicationId=${a.id}`)
+      .then((r) => setData(r.readiness))
+      .catch(() => setErr(true));
+  }, [open, data, err, a.id]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button className="mt-2 text-[11px] text-primary hover:underline underline-offset-2 inline-flex items-center gap-1 font-medium" aria-label={`Readiness check for ${a.university.name}`}>
+          <ShieldCheck size={12} /> readiness
+        </button>
+      </DialogTrigger>
+      <DialogContent className="max-w-lg" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle className="font-display flex items-center gap-2"><ShieldCheck size={16} className="text-primary" /> Readiness — {a.university.name}</DialogTitle>
+        </DialogHeader>
+        {!data ? (
+          <div className="space-y-2 py-2" role="status" aria-label="Checking readiness">
+            {[0, 1, 2, 3].map((i) => <div key={i} className="h-10 rounded-lg bg-secondary/50 animate-pulse-soft" />)}
+            {err && <p className="text-sm text-destructive">Couldn't load the check. Try closing and reopening.</p>}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-[13px] leading-relaxed text-foreground/90">{data.verdict}</p>
+            <div className="space-y-2.5 max-h-[46vh] overflow-y-auto pr-1 readiness-scroll">
+              {data.checks.map((c) => {
+                const meta = STATUS_META[c.status];
+                const Icon = meta.icon;
+                return (
+                  <div key={c.id} className={`readiness-row readiness-${c.status}`}>
+                    <div className="flex items-center gap-2 mb-1">
+                      <Icon size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="text-[12px] font-semibold uppercase tracking-wider">{c.label}</span>
+                      <span className={`readiness-pill ${meta.cls} ml-auto`}>{meta.word}</span>
+                    </div>
+                    <p className="text-[13px] leading-relaxed text-foreground/85">{c.detail}</p>
+                    {c.actions.length > 0 && (
+                      <ul className="mt-1.5 space-y-1">
+                        {c.actions.map((x, i) => <li key={i} className="text-[12px] text-muted-foreground flex gap-1.5"><span className="text-accent shrink-0" aria-hidden="true">→</span>{x}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className={`rounded-lg px-3.5 py-2.5 text-[11.5px] leading-relaxed ${data.provenance.stale ? "readiness-stale-banner" : "bg-secondary/50 text-muted-foreground"}`}>
+              {data.provenance.stale ? (
+                <><b>Stale data warning:</b> this profile was last verified {data.provenance.staleDays} days ago ({fmtDate(data.provenance.verifiedAt)}). Confirm deadlines and fees on the official site before you rely on them.</>
+              ) : (
+                <>Checked against: {data.provenance.source} · last verified {fmtDate(data.provenance.verifiedAt)} · this is a map of what you control, never a prediction.</>
+              )}
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 const COLUMNS = [
   { id: "shortlisted", label: "Shortlisted", hint: "flagged in the Atlas" },
@@ -70,7 +153,7 @@ export function ApplicationsView() {
         lede="Kanban, calendar and timeline views of one cycle. Drag between columns; the prioritizer flags when deadlines stack. Everything timezone-aware and autosaved." />
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="mb-6">
+        <TabsList className="mb-6 max-w-full overflow-x-auto tab-scroll" role="tablist" aria-label="Command Center views">
           <TabsTrigger value="kanban"><KanbanSquare size={14} className="mr-1.5" /> Kanban</TabsTrigger>
           <TabsTrigger value="calendar"><CalendarDays size={14} className="mr-1.5" /> Calendar</TabsTrigger>
           <TabsTrigger value="timeline"><GitCommitHorizontal size={14} className="mr-1.5" /> Timeline</TabsTrigger>
@@ -131,7 +214,10 @@ export function ApplicationsView() {
                         {a.decision !== "none" && (
                           <div className={`mt-2 text-[10.5px] font-bold uppercase tracking-wide ${a.decision === "offer" ? "text-primary" : a.decision === "reject" ? "text-destructive" : "text-muted-foreground"}`}>{a.decision === "offer" ? "◆ offer" : a.decision === "reject" ? "✕ rejected" : "… waitlist"}</div>
                         )}
-                        <AppEdit a={a} unis={unis} onPatch={patchApp} onDelete={deleteApp} />
+                        <div className="flex items-center gap-3">
+                          <ReadinessDialog a={a} />
+                          <AppEdit a={a} unis={unis} onPatch={patchApp} onDelete={deleteApp} />
+                        </div>
                       </div>
                     ))}
                   </div>

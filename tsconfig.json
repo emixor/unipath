@@ -41,6 +41,7 @@
     "examples",
     "skills",
     "mini-services",
-    "scripts"
+    "scripts",
+    "tests"
   ]
 }

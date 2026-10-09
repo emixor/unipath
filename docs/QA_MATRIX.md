@@ -59,3 +59,27 @@ Environments, roles, flows, results. Skips are explicit with reasons.
 ## Regression coverage added this round
 
 Every security fix carries a reproducible probe (commands inline in `SECURITY_FINDINGS.md`). The probe suite is deliberately curl/node-based so it can be lifted into CI verbatim (next action #5 in the audit report).
+
+---
+
+## Round 14 test matrix
+
+| # | Check | Method | Result |
+|---|-------|--------|--------|
+| R14-1 | Readiness engine unit suite | `bun test tests/readiness.test.ts` | 27 pass / 0 fail (parser, all 4 statuses, anti-fabrication guards, id uniqueness, radar stages) |
+| R14-2 | TypeScript strict gate | `bunx tsc --noEmit` | clean |
+| R14-3 | ESLint | `bun run lint` | clean |
+| R14-4 | Readiness API authz | curl: no-cookie / own-app / bogus-id / cross-student-cookie | 401 / 200 / 404 / **404** |
+| R14-5 | Radar notification idempotence | 3× sequential `/api/dashboard` + Prisma groupBy on refs | 4 unique refs, 0 duplicates |
+| R14-6 | Radar failure isolation | code path (try/catch around scanDeadlines) | dashboard cannot fail from radar |
+| R14-7 | Readiness UI — full status grammar | agent-browser as Amara, Oxford dialog (ok/note/gap/unknown all present) | renders, scrollable, provenance footer |
+| R14-8 | Readiness UI — unique keys | console scan on Oxford (2 manual lines) | 0 React key errors |
+| R14-9 | Stale banner + provenance footer | Cambridge detail (506d) | role=alert banner + footer w/ date + age |
+| R14-10 | Compare "Data verified" row | compare table walk | "168d ago / 477d ago (STALE) / 213d ago" |
+| R14-11 | Dashboard readiness radar | agent-browser, desktop + 375px | renders 4 cards w/ gap pills + top actions |
+| R14-12 | Mobile 375px — 10-view walk | agent-browser set viewport 375 812 | scrollWidth 375 on every view (post R14-04/05/06 fixes) |
+| R14-13 | Dark theme correctness | `.dark` class + screenshots (radar, dialog) | tokens correct, contrast holds |
+| R14-14 | Browser console errors | error listener + console capture across 11 views | 0 errors after fixes (1 key-error found pre-fix — regression-tested) |
+| R14-15 | Seed idempotence + provenance dates | reseed run, 7 stale entries verified in DB | deterministic; stale subset present |
+| R14-16 | Production build | **SKIPPED — sandbox cannot run `next build`** (documented round 13) | unverified in-sandbox; tsc+turbopack clean |
+| R14-17 | axe/Lighthouse deep pass | **NOT RUN — no Lighthouse-capable tooling in sandbox** | pending on real hardware (unchanged) |

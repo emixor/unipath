@@ -170,3 +170,57 @@ Findings from the browser walk (personas A/B/D exercised):
 4. Accessibility deep pass (axe + keyboard-only + screen-reader) and Lighthouse on real hardware.
 5. Add the automated probe suite from this audit as a CI job (the curl/node probes are documented as reproducible commands in `SECURITY_FINDINGS.md`).
 6. Consider removing the unused `next-auth` dependency (supply-chain surface reduction).
+
+---
+
+# Round 14 addendum — re-audit + product innovation (this section appended, never overwritten)
+
+**Round:** 14 (per PROMPT_REVIEW_2: full audit re-run + Phase 13A product innovation)
+**Method:** baseline checks → agent-browser behavioral QA → P0 triage → feature build (with unit + security probes) → browser verification (light/dark/375px) → docs.
+**Round verdict: CONDITIONAL GO sustained — score 81 / 100** (up from 78: readiness/trust/mobile gains, one new P0 found-and-fixed, zero regressions).
+
+## R14.0 Findings register (this round)
+
+| ID | Sev | Title | Evidence / repro | Root cause | Fix | Post-fix verification |
+|----|-----|-------|------------------|-----------|-----|----------------------|
+| R14-01 | **P0** | Database empty at runtime — every demo login 404, zero universities | `POST /api/auth {action:demo}` → 404 "Demo account not found"; Prisma counts: users 0, unis 0, apps 0 | db file recreated (03:19) without reseed; seed is not wired into startup | Reseeded via `bun prisma/seed.ts`; seed verified idempotent. *Operator note:* document `db:push + seed` as mandatory post-restore step (PRODUCTION_READINESS §deploy) | Demo login 200; 68 unis present; golden path green |
+| R14-02 | P2 | Duplicate React keys in readiness dialog ("two children with same key `tests-manual`") | Browser console error; Oxford lists two manual requirement lines | Engine emitted non-unique check ids for repeated manual lines | Engine now emits `tests-manual`, `-2`, `-3`…; regression test asserts id uniqueness with 3-line university | Console clean; test in suite |
+| R14-03 | P2 | Radar stage selection returned loosest stage (`stageFor(14)` → t30) | Unit test failure on first run | Loop iterated stages in declaration order (loosest first) | Reversed iteration → tightest window wins; boundary tests (31/30/25/15/14/8/7/2/1/0/-2) | 27/27 tests pass |
+| R14-04 | P2 | Command Center tab rail overflowed 375px (498px) | agent-browser 375px walk: scrollWidth 514 | `w-fit` TabsList unconstrained | Scrollable rail (`.tab-scroll`, hidden scrollbar, keyboard-scrollable) | scrollWidth 375 |
+| R14-05 | P2 | Messages grid overflowed 375px (772px) | Same walk: conversation list + thread both 756px | Grid children lacked `min-w-0`; long DM text unbreakable | `min-w-0` on both grid children + `break-words` on bubbles | scrollWidth 375 |
+| R14-06 | P3 | Dashboard radar cards could overflow on narrow grids | 375px walk: 392px card | Anonymous flex text items can't shrink | Wrapped action text in `min-w-0 flex-1 break-words` spans; `min-w-0` on cards | 375px clean |
+| R14-07 | P3 | Environment: Turbopack watcher misses edits; browser disk cache serves stale chunks after `.next` purge | DOM classes absent after reload while served chunks contained them (verified by curl-scanning every served chunk) | Sandbox fs-watch + browser HTTP cache | Workaround documented: restart dev server + `agent-browser close` before verification | Verification now uses fresh browser sessions |
+
+Environment note (not a product defect): `GET /api/health` 404 — the health route lives at `/api` (route.ts), probed `SELECT 1`; round-13 evidence unchanged.
+
+## R14.1 Product features shipped (evidence in docs/product-innovation-roadmap.md §5–7)
+
+1. **Application Readiness Engine** — deterministic per-application breakdown (deadline/academics/tests/budget/field/documents/tasks) with `ok/note/gap/unknown` statuses, remediation actions, honest verdicts. 27 unit tests incl. anti-fabrication guards (cohort averages can never produce "gap"; no admission predictions). Authz probed: cross-student 404.
+2. **Data provenance layer** — `University.verifiedAt` (schema rev 12) + deterministic stale seed subset; stale-data banner + source/last-verified footer on university detail; "Data verified" row in Compare; provenance surfaced inside readiness.
+3. **Deadline radar** — server-side idempotent stage notifications (T-30/14/7/1/0) with catch-up semantics; verified 0 duplicate notifications across repeated dashboard loads; failure-isolated from dashboard.
+4. **Mobile hardening** — all views scrollWidth exactly 375 (Command Center tabs, Messages grid, dashboard radar).
+5. **Styling detail pass** — readiness visual grammar (4-state rows/pills, stale banners, provenance footers, tab rails, radar corner-wash), verified light + dark Ember themes.
+
+## R14.2 Release gate re-assessment
+
+| Gate | Status | Evidence |
+|---|---|---|
+| No unresolved P0/P1 | **PASS** (P0 R14-01 found & fixed same round) | Findings register above |
+| No known exploitable vuln in scope | **PASS** (residuals unchanged & documented: CSP unsafe-inline, per-process limiter) | Round 13 sections + SECURITY_FINDINGS.md |
+| Critical journeys E2E | **PASS** | Landing → demo login → dashboard/radar → readiness dialog → Command Center → Atlas → detail → compare, light+dark, 375px + desktop, console clean |
+| Business rules & persisted state verified | **PASS** | 27 unit tests + radar dedupe DB check + seed idempotence |
+| Production build succeeds | **UNVERIFIED (environment)** | Sandbox cannot run `next build` (round-13 documented); tsc strict + turbopack dev compile clean |
+| No severe a11y defect on critical journey | **PASS (spot)** | Keyboard-reachable readiness trigger, aria-labels, role=alert on stale banner; full axe pass still pending |
+| Deployment config & migrations verified | **PASS w/ note** | db:push + seed verified; **new operator note: reseed mandatory after DB restore** |
+| Monitoring/error visibility | **PARTIAL** | Health probe real; structured logs pending (unchanged) |
+| Privacy safeguards | **PASS** | No new data collected; readiness uses existing profile fields, ownership-scoped |
+
+**Weighted overall: 81 / 100 — CONDITIONAL GO** (residual conditions identical to round 13: nonce-CSP, shared-state limiter for multi-process, production-build smoke on real infra).
+
+## R14.3 Exact next actions (priority order)
+
+1. *(unchanged from round 13)* Nonce-based CSP with `'strict-dynamic'`.
+2. *(unchanged)* Shared-state rate limiting before any multi-process deploy.
+3. Counselor-side readiness overviews (the desk already aggregates deadlines; readiness extends it) — docs/product-innovation-roadmap.md #23.
+4. Readiness → task auto-generation with anti-spam controls (#12).
+5. Production build smoke + compose exercise on a machine that can run it; add `db:push + seed` verification to the deploy runbook (R14-01).

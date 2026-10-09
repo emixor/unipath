@@ -6,7 +6,10 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers, UserCheck } from "lucide-react";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers, UserCheck, Radar, ShieldCheck } from "lucide-react";
+
+type RadarEntry = { applicationId: string; university: string; program: string; deadline: string; daysLeft: number; stage: string };
+type ReadinessSummary = { applicationId: string; university: string; universityId: string; program: string; status: string; deadline: string | null; counts: { ok: number; note: number; gap: number; unknown: number }; verdict: string; topActions: string[]; provenance: { source: string; verifiedAt: string | null; stale: boolean; staleDays: number | null } };
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
@@ -19,6 +22,7 @@ type Dash = {
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
   feed: { id: string; content: string; createdAt: string; isStory: boolean; likeCount: number; commentCount: number; author: { id: string; name: string; avatarHue: number; verified: string; role: string; country: string }; anonymous: boolean }[];
   activity: { day: string; points: number }[];
+  radar: RadarEntry[];
   wellbeing: { today: { mood: number; energy: number; load: number; note: string } | null; last4: { day: string; mood: number; energy: number; load: number }[]; nudge: { days: number } | null };
   roster: { students: number; deadlinesSoon: number; flagged: number; notes: number; next: { name: string; university: string; days: number }[] } | null;
 };
@@ -27,10 +31,14 @@ export function DashboardView() {
   const { user, go, toast } = useApp();
   const [d, setD] = useState<Dash | null>(null);
   const [tasks, setTasks] = useState<Dash["tasks"]["open"]>([]);
+  const [readiness, setReadiness] = useState<ReadinessSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = () => api<Dash>("/api/dashboard").then((r) => { setD(r); setTasks(r.tasks.open); }).finally(() => setLoading(false));
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    api<{ summaries: ReadinessSummary[] }>("/api/readiness").then((r) => setReadiness(r.summaries)).catch(() => setReadiness([]));
+  }, []);
 
   const toggleTask = async (id: string, done: boolean) => {
     setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, done } : t)));
@@ -152,6 +160,48 @@ export function DashboardView() {
           </div>
         </section>
       )}
+
+      {/* ——— Readiness radar ——— */}
+      {readiness && readiness.length > 0 && (() => {
+        const watch = readiness.filter((s) => !["submitted", "decision"].includes(s.status));
+        if (watch.length === 0) return null;
+        return (
+          <section className="animate-rise">
+            <SectionHead
+              kicker="Readiness radar"
+              title="Where every application actually stands"
+              action={<Button variant="ghost" size="sm" onClick={() => go("applications")}>Command Center <ArrowRight size={13} /></Button>}
+            />
+            <p className="text-[13px] text-muted-foreground -mt-2 mb-4 max-w-2xl">
+              Deterministic checks against what the Atlas has on file — never a prediction. <b className="font-medium">Gaps</b> are yours to close, <b className="font-medium">unknowns</b> are honest "we can't tell yet".
+            </p>
+            <div className="grid md:grid-cols-2 gap-3">
+              {watch.slice(0, 4).map((s) => (
+                <div key={s.applicationId} className="readiness-card rounded-xl border hairline bg-card p-4 hover:bg-secondary/30 transition-colors cursor-pointer group min-w-0" onClick={() => go("applications")}>
+                  <div className="flex items-start justify-between gap-3 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-sm truncate group-hover:underline underline-offset-2">{s.university}</div>
+                      <div className="text-xs text-muted-foreground truncate">{s.program}{s.deadline ? ` · due ${fmtDate(s.deadline)}` : " · no deadline set"}</div>
+                    </div>
+                    <div className="flex gap-1 shrink-0" aria-label={`${s.counts.gap} gaps, ${s.counts.unknown} unknown`}>
+                      {s.counts.gap > 0 && <span className="readiness-pill readiness-gap">{s.counts.gap} gap{s.counts.gap === 1 ? "" : "s"}</span>}
+                      {s.counts.unknown > 0 && <span className="readiness-pill readiness-unknown">{s.counts.unknown} ?</span>}
+                      {s.counts.gap === 0 && s.counts.unknown === 0 && <span className="readiness-pill readiness-ok"><ShieldCheck size={10} className="mr-0.5" /> clear</span>}
+                    </div>
+                  </div>
+                  {s.topActions.length > 0 && (
+                    <ul className="mt-2.5 space-y-1">
+                      {s.topActions.map((a, i) => (
+                        <li key={i} className="text-xs text-muted-foreground flex gap-1.5 leading-relaxed"><span className="text-accent shrink-0" aria-hidden="true">→</span><span className="min-w-0 flex-1 break-words">{a}</span></li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ——— Study pact card ——— */}
       {d.pact && (() => {

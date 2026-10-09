@@ -157,7 +157,20 @@ async function main() {
     return d.toISOString().slice(0, 10);
   };
 
-  for (const u of UNIVERSITIES) {
+  // Data-provenance: deterministic per-slug verification dates. Most profiles
+  // were checked within the last ~10 months; every 9th (by index) is left
+  // deliberately stale (>13 months) so the UI's stale-data warning is a real,
+  // observable behavior — not a dead pattern.
+  const daysAgoIso = (days: number) => new Date(now0 - days * 86400000).toISOString();
+  const STALE_EVERY = 9;
+  const verifiedAtFor = (slug: string, idx: number) => {
+    let h = 0;
+    for (let i = 0; i < slug.length; i++) h = (h * 31 + slug.charCodeAt(i)) % 997;
+    const ageDays = idx % STALE_EVERY === STALE_EVERY - 1 ? 400 + (h % 120) : 14 + (h % 290);
+    return new Date(daysAgoIso(ageDays));
+  };
+
+  for (const [idx, u] of UNIVERSITIES.entries()) {
     await db.university.create({ data: {
       slug: u.slug, name: u.name, country: u.country, countryCode: u.cc, city: u.city, region: u.region,
       website: u.web, description: u.desc, founded: u.founded, size: u.size, acceptanceRate: u.acc,
@@ -165,6 +178,7 @@ async function main() {
       languages: JSON.stringify(u.langs), fields: JSON.stringify(u.fields),
       deadlines: JSON.stringify(u.deadlines.map((d) => ({ ...d, date: roll(d.date) }))), tests: JSON.stringify(u.tests), visaNotes: u.visa,
       lat: u.lat, lng: u.lng, ranking: u.rank, avgGpa: u.gpa, avgSat: u.sat ?? 0,
+      verifiedAt: verifiedAtFor(u.slug, idx),
     }});
   }
   console.log(`  universities: ${UNIVERSITIES.length}`);

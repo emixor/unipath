@@ -5,9 +5,21 @@ import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtCompact } from "@/lib/api";
 import { PageBanner, EmptyState } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { Scale, X, Plus } from "lucide-react";
+import { Scale, X, Plus, BadgeCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { University } from "@/lib/types";
+
+function verifiedCell(u: University) {
+  if (!u.verifiedAt) return <span className="text-muted-foreground">never — treat with care</span>;
+  const days = Math.floor((Date.now() - new Date(u.verifiedAt).getTime()) / 86400000);
+  const stale = days > 365;
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-xs", stale ? "text-accent" : "text-primary")}>
+      <BadgeCheck size={13} aria-hidden="true" />
+      {days}d ago{stale && <span className="text-[10px] uppercase tracking-wider font-semibold">(stale)</span>}
+    </span>
+  );
+}
 
 export function CompareView() {
   const { compareIds, toggleCompare, go } = useApp();
@@ -37,6 +49,7 @@ export function CompareView() {
     { label: "Cohort GPA", get: (u) => (u.avgGpa ? u.avgGpa.toFixed(2) : "—") },
     { label: "Cohort SAT", get: (u) => (u.avgSat ? String(u.avgSat) : "—") },
     { label: "Tests", get: (u) => u.tests.join("; ") || "—" },
+    { label: "Data verified", get: (u) => verifiedCell(u) },
     { label: "Visa notes", get: (u) => <span className="text-xs text-muted-foreground leading-relaxed">{u.visaNotes || "—"}</span> },
   ];
 

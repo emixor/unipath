@@ -5,7 +5,7 @@ import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
 import { PullQuote, Stat } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft } from "lucide-react";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle } from "lucide-react";
 import type { University, Scholarship } from "@/lib/types";
 
 export function UniversityDetail({ id }: { id: string }) {
@@ -22,6 +22,10 @@ export function UniversityDetail({ id }: { id: string }) {
   }, [id]);
 
   if (loading || !uni) return <div className="py-16"><div className="h-48 rounded-xl bg-secondary/50 animate-pulse-soft mb-4" /><div className="h-6 w-2/3 bg-secondary/50 rounded animate-pulse-soft" /></div>;
+
+  const verifiedAt = uni.verifiedAt ? new Date(uni.verifiedAt) : null;
+  const staleDays = verifiedAt ? Math.floor((Date.now() - verifiedAt.getTime()) / 86400000) : null;
+  const stale = staleDays !== null && staleDays > 365;
 
   const hue = (uni.name.length * 37) % 360;
   const totalCost = uni.tuitionIntl + uni.livingCost;
@@ -61,6 +65,16 @@ export function UniversityDetail({ id }: { id: string }) {
           </div>
         </div>
       </header>
+
+      {/* ——— Data provenance: stale banner ——— */}
+      {stale && (
+        <div role="alert" className="mb-6 flex items-start gap-3 rounded-xl border border-accent/45 bg-accent/8 px-4 py-3.5 provenance-stale">
+          <AlertTriangle size={17} className="text-accent mt-0.5 shrink-0" />
+          <div className="text-[13px] leading-relaxed">
+            <b>Stale data warning.</b> This profile was last verified {staleDays} days ago — over a year. Deadlines, tuition and requirements drift; confirm anything decision-critical on {uni.website ? <a href={uni.website} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">the official site</a> : "the official site"}.
+          </div>
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-[1.6fr_1fr] gap-10">
         <div className="min-w-0">
@@ -156,6 +170,16 @@ export function UniversityDetail({ id }: { id: string }) {
           )}
         </aside>
       </div>
+
+      {/* ——— Provenance footer ——— */}
+      <footer className="mt-10 pt-5 border-t hairline flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
+        <BadgeCheck size={12} className={stale ? "text-accent" : "text-primary"} aria-hidden="true" />
+        <span>Data: {uni.source || "open data"}</span>
+        <span aria-hidden="true">·</span>
+        <span>Last verified {verifiedAt ? fmtDate(uni.verifiedAt) : "—"}{staleDays !== null ? ` (${staleDays}d ago)` : ""}</span>
+        <span aria-hidden="true">·</span>
+        <span>Community-maintained, non-authoritative — always confirm with the university before acting.</span>
+      </footer>
     </div>
   );
 }

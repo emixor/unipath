@@ -166,7 +166,7 @@ export function MessagesView() {
 
       <div className="grid lg:grid-cols-[300px_1fr] gap-6">
         {/* conversation list */}
-        <div className={`space-y-2 ${active ? "hidden lg:block" : ""}`}>
+        <div className={`space-y-2 min-w-0 ${active ? "hidden lg:block" : ""}`}>
           {convs === null ? <SkeletonList rows={4} /> :
             convs.length === 0 ? (
               <div className="rounded-xl border hairline border-dashed p-6 text-center text-sm text-muted-foreground">
@@ -189,7 +189,7 @@ export function MessagesView() {
         </div>
 
         {/* thread */}
-        <div className="rounded-xl border hairline bg-card flex flex-col min-h-[420px] max-h-[70vh]">
+        <div className="rounded-xl border hairline bg-card flex flex-col min-h-[420px] max-h-[70vh] min-w-0">
           {active && activeOther ? (
             <>
               <header className="flex items-center gap-3 px-4 py-3 border-b hairline">
@@ -211,7 +211,7 @@ export function MessagesView() {
                   const mine = m.senderId === user?.id;
                   return (
                     <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed ${mine ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-secondary rounded-bl-sm"}`}>
+                      <div className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed break-words ${mine ? "bg-primary text-primary-foreground rounded-br-sm" : "bg-secondary rounded-bl-sm"}`}>
                         {m.content}
                         <div className={`text-[9.5px] mt-0.5 ${mine ? "text-primary-foreground/60" : "text-muted-foreground"}`}>
                           {new Date(m.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}{m.pending ? " · sending…" : ""}

@@ -473,3 +473,94 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 }
 .rest-chip:hover { background: color-mix(in oklab, var(--accent) 12%, transparent); }
 
+
+/* Readiness engine — the visual grammar of honesty. Four states, four
+   textures: ok is a calm primary tint, note is neutral, gap is terracotta
+   (action language, not alarm red), unknown is dashed — literally
+   incomplete. Stale data gets a dashed accent banner because stale facts
+   are promises with holes in them. */
+.readiness-row {
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  transition: border-color 150ms ease-out, background-color 150ms ease-out, transform 150ms ease-out;
+}
+.readiness-row:hover { transform: translateY(-1px); }
+.readiness-row.readiness-ok { border-left-color: color-mix(in oklab, var(--primary) 62%, transparent); }
+.readiness-row.readiness-ok:hover { background: color-mix(in oklab, var(--primary) 4%, var(--card)); }
+.readiness-row.readiness-note { border-left-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent); }
+.readiness-row.readiness-note:hover { background: color-mix(in oklab, var(--foreground) 2%, var(--card)); }
+.readiness-row.readiness-gap { border-left-color: color-mix(in oklab, var(--accent) 70%, transparent); }
+.readiness-row.readiness-gap:hover { background: color-mix(in oklab, var(--accent) 5%, var(--card)); }
+.readiness-row.readiness-unknown { border-left-color: transparent; border-style: dashed; }
+.readiness-row.readiness-unknown:hover { background: color-mix(in oklab, var(--foreground) 2%, var(--card)); }
+.readiness-row .readiness-gap svg, .readiness-row.readiness-gap > div > svg { color: color-mix(in oklab, var(--accent) 88%, var(--foreground)); }
+.readiness-row.readiness-ok > div > svg { color: color-mix(in oklab, var(--primary) 85%, var(--foreground)); }
+
+.readiness-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.readiness-pill.readiness-ok { background: color-mix(in oklab, var(--primary) 12%, transparent); color: color-mix(in oklab, var(--primary) 85%, var(--foreground)); }
+.readiness-pill.readiness-note { background: color-mix(in oklab, var(--muted) 60%, transparent); color: var(--muted-foreground); }
+.readiness-pill.readiness-gap { background: color-mix(in oklab, var(--accent) 14%, transparent); color: color-mix(in oklab, var(--accent) 82%, var(--foreground)); }
+.readiness-pill.readiness-unknown { background: transparent; border: 1px dashed color-mix(in oklab, var(--muted-foreground) 55%, transparent); color: var(--muted-foreground); }
+
+.readiness-stale-banner {
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
+  border: 1px dashed color-mix(in oklab, var(--accent) 50%, transparent);
+  color: color-mix(in oklab, var(--accent) 70%, var(--foreground));
+}
+
+.provenance-stale { transition: border-color 200ms ease-out; }
+.provenance-stale:hover { border-color: color-mix(in oklab, var(--accent) 70%, transparent); }
+
+/* Slim scrollbar for the readiness dialog body — hairline thumb, no track
+   chrome, so the checks read like a document margin, not a browser pane. */
+.readiness-scroll::-webkit-scrollbar { width: 6px; }
+.readiness-scroll::-webkit-scrollbar-track { background: transparent; }
+.readiness-scroll::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--border) 80%, transparent); border-radius: 999px; }
+.readiness-scroll::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--muted-foreground) 40%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .readiness-row, .provenance-stale { transition: none; }
+  .readiness-row:hover { transform: none; }
+}
+
+/* Mobile tab rails — tab strips that outgrow a 375px screen scroll instead of
+   pushing the page wide. The scrollbar is hidden on purpose (the cut-off
+   trailing tab is the affordance); the rail stays keyboard-scrollable. */
+.tab-scroll {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.tab-scroll::-webkit-scrollbar { display: none; }
+
+/* Readiness radar cards — editorial corner wash that ties the dashboard strip
+   to the desk-insights language: a whisper of accent from the top-right, a
+   hover lift that never breaks the hairline grid. */
+.readiness-card { position: relative; overflow: hidden; }
+.readiness-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(130% 100% at 100% 0%, color-mix(in oklab, var(--accent) 4%, transparent), transparent 52%);
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.readiness-card:hover::after { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .readiness-card::after { transition: none; }
+}
