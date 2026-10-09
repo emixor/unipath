@@ -134,3 +134,27 @@ Confidence scale: Confirmed (reproduced) > Highly likely > Likely > Suspected.
 3. **Caddy `XTransformPort`** — intentional internal-port proxy in the sandbox gateway; operators should restrict it at the network edge.
 4. **Signup 409 specificity** — standard trade-off, disclosed.
 5. **next-auth installed but unused** — removal queued (supply-chain surface reduction; no runtime exposure).
+
+## SEC-16 — CSP nonce pipeline (residual #1 from R13) — CLOSED (R15)
+- **Severity:** P1 (hardening) · **Confidence:** Verified
+- **Fix:** per-request 128-bit nonce minted in `src/proxy.ts`; production policy `'self' 'nonce-…' 'strict-dynamic'` (no unsafe-inline/unsafe-eval for scripts); dev keeps eval for HMR but exercises the nonce; `UNIPATH_STRICT_CSP=1` forces prod policy under `next dev` for pre-deploy verification. `middleware.ts` → `proxy.ts` (Next 16 convention).
+- **Verified:** fresh nonce per response; all inline scripts nonced (single empty placeholder aside); CSRF gate probes unchanged; zero console errors across the walk.
+- **Status:** FIXED
+
+## SEC-17 — Shared rate limiting (residual #2 from R13) — CLOSED (R15)
+- **Severity:** P1 (hardening) · **Confidence:** Verified
+- **Fix:** fixed windows persisted in `RateLimitBucket` (SQLite, PRISMA_REV 13); all 11 call sites awaited; fail-open on limiter outage (documented); sweep drops expired buckets.
+- **Verified:** 7th export call 429 → full dev-server restart → still 429 from the persisted bucket.
+- **Status:** FIXED
+
+## SEC-18 — next-auth installed but unused — CLOSED (R15)
+- **Severity:** P3 (supply-chain surface) · **Confidence:** Verified
+- **Fix:** dependency removed (`bun remove next-auth`); zero references existed in src/.
+- **Status:** FIXED
+
+## Accepted risks / documented residuals (updated R15)
+1. **Production-build smoke + strict-CSP browser pass on real infra** — `next build` cannot run in this sandbox; `UNIPATH_STRICT_CSP=1` provided for pre-deploy verification of the exact production policy.
+2. **Chat relay presence/typing remains in-memory** — auth + room membership are enforced server-side (R13); move presence to shared storage if a second process is ever added.
+3. **Caddy `XTransformPort`** — intentional internal-port proxy in the sandbox gateway; operators should restrict it at the network edge.
+4. **Signup 409 specificity** — standard trade-off, disclosed.
+5. **axe/Lighthouse deep pass** — pending on real hardware (spot checks pass).

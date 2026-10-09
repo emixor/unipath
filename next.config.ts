@@ -2,14 +2,17 @@ import type { NextConfig } from "next";
 
 /**
  * Security headers applied to every response (including static assets that
- * middleware deliberately skips). CSP notes:
- *  - `unsafe-inline` scripts: Next.js hydration bootstrap is inline; a nonce
- *    pipeline is the follow-up hardening step (tracked in the audit).
- *  - `unsafe-eval`: required by Next dev (Turbopack HMR) — kept so dev and
- *    prod share one policy; production impact is bounded because UniPath
- *    renders all user content as escaped text/markdown (no raw HTML sinks).
+ * the src/proxy.ts edge layer deliberately skips).
+ *
+ * CSP is NOT set here anymore: it is per-request (minted nonce) and lives in
+ * src/proxy.ts. Production serves `script-src 'self' 'nonce-…' 'strict-dynamic'`
+ * with no unsafe-inline/unsafe-eval — closing the round-13 audit residual.
+ * Notes:
+ *  - `strict-dynamic` propagates the nonce to lazily-loaded chunks.
  *  - Google Fonts runtime import needs fonts.googleapis.com (styles) and
  *    fonts.gstatic.com (font binaries).
+ *  - style-src keeps 'unsafe-inline' (Next injects inline styles at hydration);
+ *    script execution is the high-value surface and that gate is now strict.
  */
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -17,21 +20,6 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-  {
-    key: "Content-Security-Policy",
-    value: [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: blob:",
-      "connect-src 'self'",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-    ].join("; "),
-  },
 ];
 
 const nextConfig: NextConfig = {

@@ -91,3 +91,43 @@ Every material change: issue → root cause → change → files → verificatio
 - **Change:** `University.verifiedAt` (PRISMA_REV 12; db:push), deterministic seed (7 stale >365d), stale banner + provenance footer on university detail, "Data verified" row in Compare, `src/lib/deadline-radar.ts` wired into `/api/dashboard` (failure-isolated try/catch) with dedupe-ref notifications.
 - **Verified:** Cambridge (506d) shows banner + footer; Compare shows "(STALE)"; 3 repeated dashboard loads → 4 unique deadline notifications, 0 duplicates.
 - **Regression risk:** low; seed re-run resets verifiedAt dates by design (documented).
+
+## PATCH-15 · Nonce-based CSP pipeline (R13/R14 residual #1 — CLOSED)
+- **Change:** CSP moved from static `next.config.ts` headers into `src/proxy.ts` (Next 16's middleware successor — the old `middleware.ts` was removed along with its deprecation warning). A 128-bit per-request nonce is minted, stamped on request headers (Next picks it up for its bootstrap scripts), and reflected in the response CSP. Production policy: `script-src 'self' 'nonce-…' 'strict-dynamic'` — no unsafe-inline/unsafe-eval for scripts. Dev keeps eval for Turbopack HMR but still exercises the nonce. `UNIPATH_STRICT_CSP=1` forces the production policy under `next dev` for pre-deploy verification.
+- **Verified:** curl header shows per-request nonce (changes every request); every inline script on the served page carries `nonce=` (the single exception is an empty placeholder tag); CSRF/Origin gate probes unchanged (cross-origin 403, no-origin 401); pages hydrate with zero console errors.
+- **Regression risk:** medium in prod (first real strict-policy run happens at operator deploy) — mitigated by the strict-flag dev verification path and `strict-dynamic` propagating nonces to lazy chunks.
+
+## PATCH-16 · Shared (DB-backed) rate limiter (R13/R14 residual #2 — CLOSED)
+- **Change:** `src/lib/rate-limit.ts` rewritten from per-process in-memory map to SQLite-backed fixed windows (`RateLimitBucket` table, PRISMA_REV 13). Limits survive restarts and hold across every process sharing the database. Same call contract, now async; all 11 call sites awaited. Expired-bucket sweep hourly-ish, fail-open on limiter outage (documented).
+- **Verified:** live probe — export limit (6/15min) exhausted → 7th call 429; dev server fully restarted → still 429 from the persisted bucket (old limiter lost state here).
+- **Regression risk:** low; +1 indexed read/write per limited request on local SQLite. Redis remains the documented next step for horizontal scale.
+
+## PATCH-17 · Requirement-change detection
+- **Change:** `University.changeLog` JSON (date/summary/fields) + seed entries on 7 profiles (alternating recent <120d / older history). Surfaces: university detail "Changed since your last look" banner + provenance footer history; Compare "Recent changes" row with a `changed` chip; readiness provenance now carries `changedAt`/`changedDays` and the readiness dialog shows a re-check note when a profile changed ≤120d ago.
+- **Verified:** MIT detail banner + footer ("1 recorded change: Sep 15, 2026"); Compare row shows CHANGED chip / older history / "none recorded"; Waterloo readiness dialog shows "⟳ Requirements changed Aug 14, 2026 (56d ago)".
+- **Regression risk:** none — additive fields; absence of changeLog degrades to exactly the old UI.
+
+## PATCH-18 · Readiness→task bridge (anti-spam)
+- **Change:** `POST /api/readiness {applicationId, action:"create-tasks"}` — recomputes readiness server-side, converts gap/unknown checks into tasks on the student's own application. Anti-spam contract in code: notes never become tasks; open tasks with the same normalized title are skipped (re-runs never duplicate); hard cap 4/run, gaps before unknowns; 10/h rate limit. Dialog gains a "Turn into tasks" CTA with honest copy.
+- **Verified:** run 1 `{added:2}`, run 2 `{added:0, skipped:2}`; cross-student 404; unauth 401; browser CTA → toast "2 tasks added" → button state "Added 2" → both tasks linked to the application.
+- **Regression risk:** low — new endpoint, no existing surface changed.
+
+## PATCH-19 · Caseload readiness overview (desk + dashboard)
+- **Change:** new `src/lib/caseload-readiness.ts` (one readiness computation per student on their next-dated application; three honest buckets: steady/unknowns/attention; undated = null, never a score). Roster GET returns per-student readiness + `readinessDistribution` (with attention list); dashboard rosterSummary gains the bucket counts for the Caseload pulse line. Student select widened (tests/budgetBand).
+- **Verified:** Sophie's desk shows the readiness card (0 steady / 0 unknowns / 7 gaps — honest: all seeded students have real gaps), 7 per-student chips with top actions, attention list with per-student gap counts; dashboard pulse line matches.
+- **Regression risk:** low; desk payload grows by one object per student (bounded by caseload size).
+
+## PATCH-20 · Margin-note reply threads (student ↔ counselor symmetry)
+- **Change:** `DocNoteReply` model + `PUT /api/doc-reviews {action:"reply-annotation"}` (parties-only 403 gate, 600-char cap, notification to the other party, replies serialized into annotations). Student replies in the vault feedback panel; counselor replies (and reads threads) in the desk review dialog. Seed: two-thread demo on the "protect this sentence" note.
+- **Verified:** browser — Amara replied in vault (thread 2→3, reply visible); Sophie saw thread (3) in the desk review dialog and replied (thread 4); API probes — party 201, non-party (Mei) 403.
+- **Regression risk:** low — additive include on existing queries.
+
+## PATCH-21 · Scholarship multi-compare (≤3)
+- **Change:** Scholarships view gains per-card "Compare" toggles, a floating compare bar (picked chips, cap notice, clear), and a side-by-side dialog: money/deadline/kind + deterministic fit rows (level, country, field, GPA bar, essay) computed from the student's own profile with the ok/note/restricted/unknown grammar, plus "official page is the final word" footer.
+- **Verified:** browser — picked 3 (cap toast at >3), bar shows "3 picked · full", dialog renders 3 columns with honest fit text (e.g. "Nigeria is eligible", "bachelor is on their list", "Your ≈X meets the listed ≈Y minimum" semantics); 375px overflow-free with the bar mounted.
+- **Regression risk:** low — view-local state only.
+
+## PATCH-22 · Counselor plan presets + pact rest banner
+- **Change:** `PlanPreset` model (personal to the counselor, cap 12) + GET/POST/DELETE endpoints on `/api/roadmap-proposals` (save-preset reuses the share-time sanitizer). Share-plan dialog gains "Your presets" (load into editor, delete, save-as-preset while customizing). Dashboard pact payload now includes the partner's rest days; a calm teal "resting today — hold the space" banner renders on the pact card (rest communicated, never a miss).
+- **Verified:** browser — saved "Sophie money-first preset" from a customized draft → appears under Your presets → loading it swaps the editor title back (template→preset); Amara's pact card shows no banner on non-rest days (correct); API — student 403 on presets endpoint.
+- **Regression risk:** low — additive endpoints; preset payload validated by the same `sanitizePayload` as shares.

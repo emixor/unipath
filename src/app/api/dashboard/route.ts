@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, serializeUser } from "@/lib/server-utils";
 import { scanDeadlines } from "@/lib/deadline-radar";
+import { computeCaseloadReadiness } from "@/lib/caseload-readiness";
 
 export const runtime = "nodejs";
 
@@ -91,14 +92,20 @@ export async function GET(req: NextRequest) {
       const other = iAmInitiator ? activePact.partner : activePact.initiator;
       const mine = parseJsonArr(iAmInitiator ? activePact.checkInsInitiator : activePact.checkInsPartner);
       const theirs = parseJsonArr(iAmInitiator ? activePact.checkInsPartner : activePact.checkInsInitiator);
+      const theirRestDays = parseJsonArr(iAmInitiator ? activePact.restDaysPartner : activePact.restDaysInitiator);
+      const today = new Date().toISOString().slice(0, 10);
       const monday = (() => { const m = new Date(); const dow = (m.getDay() + 6) % 7; m.setDate(m.getDate() - dow); m.setHours(0, 0, 0, 0); return m; })();
       const days: string[] = [];
       for (let i = 0; i < 7; i++) { const d = new Date(monday); d.setDate(d.getDate() + i); days.push(d.toISOString().slice(0, 10)); }
       return {
         id: activePact.id, goal: activePact.goal, days,
         other: { id: other.id, name: other.name, avatarHue: other.avatarHue },
-        checkedInToday: mine.includes(new Date().toISOString().slice(0, 10)),
+        checkedInToday: mine.includes(today),
         myCheckIns: mine, theirCheckIns: theirs,
+        // Rest-first pact: if today is their chosen rest day, the dashboard
+        // says so — rest is communicated, never rendered as a miss.
+        otherRestToday: theirRestDays.includes(today),
+        otherRestDays: theirRestDays,
       };
     })() : null,
     tasks: { open: openTasks.slice(0, 6).map((t) => ({ id: t.id, title: t.title, due: t.due?.toISOString() ?? null, done: t.done, estimateMins: t.estimateMins, assignedBy: t.assignedBy })), overdue: overdue.length, today: todayTasks.length, totalOpen: openTasks.length },
@@ -121,22 +128,48 @@ export async function GET(req: NextRequest) {
     if (!me || (me.role !== "counselor" && me.role !== "admin")) return null;
     const links = await db.rosterLink.findMany({ where: { counselorId: me.id }, select: { studentId: true, flag: true } });
     const ids = links.map((l) => l.studentId);
-    if (!ids.length) return { students: 0, deadlinesSoon: 0, flagged: 0, notes: 0, next: [] as { name: string; university: string; days: number }[] };
-    const [apps, noteCount] = await Promise.all([
+    const emptyReadiness = { steady: 0, unknowns: 0, attention: 0, undated: 0 };
+    if (!ids.length) return { students: 0, deadlinesSoon: 0, flagged: 0, notes: 0, next: [] as { name: string; university: string; days: number }[], readiness: emptyReadiness };
+    const [apps, noteCount, students, docs, tasks] = await Promise.all([
       db.application.findMany({ where: { userId: { in: ids }, deadline: { not: null }, status: { not: "decision" } }, include: { user: { select: { name: true } }, university: { select: { name: true } } }, orderBy: { deadline: "asc" }, take: 40 }),
       db.counselorNote.count({ where: { link: { counselorId: me.id } } }),
+      db.user.findMany({ where: { id: { in: ids } }, select: { id: true, grades: true, tests: true, budgetBand: true, field: true } }),
+      db.vaultDoc.findMany({ where: { userId: { in: ids } }, select: { userId: true, kind: true } }),
+      db.task.findMany({ where: { userId: { in: ids }, done: false }, select: { userId: true, applicationId: true, done: true, due: true } }),
     ]);
     const next = apps
       .map((a) => ({ name: a.user.name, university: a.university.name, days: Math.ceil((a.deadline!.getTime() - Date.now()) / 86400000) }))
       .filter((a) => a.days >= 0 && a.days <= 21)
       .sort((a, b) => a.days - b.days)
       .slice(0, 3);
+    // Same engine, counselor-eye view: buckets only, no detail in the strip.
+    const uniIds = [...new Set(apps.map((a) => a.universityId))];
+    const [unis, schs] = await Promise.all([
+      db.university.findMany({ where: { id: { in: uniIds } } }),
+      db.scholarship.findMany({ where: { universityId: { in: uniIds } }, select: { universityId: true } }),
+    ]);
+    const schCount = new Map<string, number>();
+    for (const s of schs) schCount.set(s.universityId ?? "", (schCount.get(s.universityId ?? "") ?? 0) + 1);
+    const uniById = new Map(unis.map((u) => [u.id, {
+      name: u.name, tuitionIntl: u.tuitionIntl, livingCost: u.livingCost, avgGpa: u.avgGpa, avgSat: u.avgSat,
+      tests: parse<string[]>(u.tests, []), fields: parse<string[]>(u.fields, []), languages: parse<string[]>(u.languages, []),
+      source: u.source, verifiedAt: u.verifiedAt ? new Date(u.verifiedAt).toISOString() : null,
+      changeLog: parse<{ date: string }[]>(u.changeLog, []), scholarshipCount: schCount.get(u.id) ?? 0,
+    }]));
+    const readinessRows = [...computeCaseloadReadiness(students as any, apps.map((a) => ({ id: a.id, userId: a.userId, program: a.program, degree: a.degree, status: a.status, deadline: a.deadline, universityId: a.universityId })), docs, tasks, uniById).values()].filter(Boolean);
+    const readiness = {
+      steady: readinessRows.filter((r) => r!.status === "steady").length,
+      unknowns: readinessRows.filter((r) => r!.status === "unknowns").length,
+      attention: readinessRows.filter((r) => r!.status === "attention").length,
+      undated: ids.length - readinessRows.length,
+    };
     return {
       students: ids.length,
       deadlinesSoon: next.length,
       flagged: links.filter((l) => l.flag === "watch" || l.flag === "risk").length,
       notes: noteCount,
       next,
+      readiness,
     };
   }
 

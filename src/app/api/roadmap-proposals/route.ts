@@ -54,12 +54,31 @@ const serialize = (p: any) => ({
   student: p.student ? { id: p.student.id, name: p.student.name, avatarHue: p.student.avatarHue } : undefined,
 });
 
-/** GET: student → plans proposed to me; counselor + ?studentId= → plans I sent. */
+/** GET: student → plans proposed to me; counselor + ?studentId= → plans I sent;
+ *  counselor + ?presets=1 → my saved plan presets. */
 export async function GET(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   const url = new URL(req.url);
   const studentId = url.searchParams.get("studentId");
+
+  if (url.searchParams.get("presets")) {
+    if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
+    const presets = await db.planPreset.findMany({
+      where: { counselorId: user.id },
+      orderBy: { updatedAt: "desc" },
+      take: 12,
+    });
+    return Response.json({
+      presets: presets.map((p) => ({
+        id: p.id, title: p.title, templateId: p.templateId,
+        payload: parse<{ label: string; items: { label: string; tag: string }[] }[]>(p.payload, []),
+        steps: parse<{ label: string; items: { label: string; tag: string }[] }[]>(p.payload, []).reduce((n, q) => n + q.items.length, 0),
+        quarters: parse<any[]>(p.payload, []).length,
+        updatedAt: p.updatedAt,
+      })),
+    });
+  }
 
   if (studentId) {
     if (!isCounselor(user.role)) return Response.json({ error: "Forbidden" }, { status: 403 });
@@ -92,6 +111,21 @@ export async function POST(req: NextRequest) {
   const _body = await readBody(req, 64000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
+
+  // Save the current (customized) plan as the counselor's personal preset.
+  // Presets are private to their author — the same rule as session notes.
+  if (b.action === "save-preset") {
+    const payload = sanitizePayload(b.payload);
+    const title = typeof b.title === "string" ? b.title.trim().slice(0, 120) : "";
+    if (!payload || !title) return Response.json({ error: "A preset needs a title and at least one usable step" }, { status: 400 });
+    const count = await db.planPreset.count({ where: { counselorId: user.id } });
+    if (count >= 12) return Response.json({ error: "You already have 12 presets — remove one before saving another." }, { status: 409 });
+    const preset = await db.planPreset.create({
+      data: { counselorId: user.id, title, templateId: typeof b.templateId === "string" ? b.templateId : "", payload: JSON.stringify(payload) },
+    });
+    return Response.json({ preset: { id: preset.id, title: preset.title, quarters: payload.length, steps: payload.reduce((n, q) => n + q.items.length, 0) } }, { status: 201 });
+  }
+
   const tpl = planTemplate(b.templateId);
   if (!tpl) return Response.json({ error: "Unknown template — pick one from the catalog" }, { status: 400 });
   if (!b.studentId) return Response.json({ error: "Missing studentId" }, { status: 400 });
@@ -208,6 +242,14 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 64000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
+
+  if (b.presetId) {
+    const preset = await db.planPreset.findUnique({ where: { id: b.presetId } });
+    if (!preset || preset.counselorId !== user.id) return Response.json({ error: "Preset not found" }, { status: 404 });
+    await db.planPreset.delete({ where: { id: preset.id } });
+    return Response.json({ ok: true });
+  }
+
   const proposal = await db.roadmapProposal.findUnique({ where: { id: b.id } });
   if (!proposal || proposal.counselorId !== user.id) return Response.json({ error: "Plan not found or not yours" }, { status: 404 });
   if (proposal.status !== "pending") return Response.json({ error: "Only pending plans can be retracted" }, { status: 409 });

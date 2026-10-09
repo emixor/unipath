@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck, ShieldCheck, Info } from "lucide-react";
+import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck, ShieldCheck, Info, ListPlus } from "lucide-react";
 import type { Application, Task } from "@/lib/types";
 
 // ————— Readiness check (deterministic, explainable — never a prediction) —————
@@ -21,7 +21,7 @@ type ReadinessData = {
   checks: ReadinessCheck[];
   counts: { ok: number; note: number; gap: number; unknown: number };
   verdict: string;
-  provenance: { source: string; verifiedAt: string | null; stale: boolean; staleDays: number | null };
+  provenance: { source: string; verifiedAt: string | null; stale: boolean; staleDays: number | null; changedAt: string | null; changedDays: number | null };
 };
 
 const STATUS_META: Record<ReadinessCheck["status"], { icon: any; cls: string; word: string }> = {
@@ -31,10 +31,13 @@ const STATUS_META: Record<ReadinessCheck["status"], { icon: any; cls: string; wo
   unknown: { icon: Info, cls: "readiness-unknown", word: "unknown" },
 };
 
-function ReadinessDialog({ a }: { a: Application }) {
+function ReadinessDialog({ a, onTasksChanged }: { a: Application; onTasksChanged?: () => void }) {
+  const { toast } = useApp();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ReadinessData | null>(null);
   const [err, setErr] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<{ added: number; skipped: number } | null>(null);
 
   useEffect(() => {
     if (!open || data || err) return;
@@ -42,6 +45,22 @@ function ReadinessDialog({ a }: { a: Application }) {
       .then((r) => setData(r.readiness))
       .catch(() => setErr(true));
   }, [open, data, err, a.id]);
+
+  const actionable = data ? data.checks.filter((c) => (c.status === "gap" || c.status === "unknown") && c.actions.length > 0).length : 0;
+
+  const createTasks = async () => {
+    setCreating(true);
+    try {
+      const r = await api<{ added: number; skipped: number; message: string }>("/api/readiness", { method: "POST", body: { applicationId: a.id, action: "create-tasks" } });
+      setCreated({ added: r.added, skipped: r.skipped });
+      toast({ title: r.message, body: r.added > 0 ? "They're in the Tasks tab, linked to this application." : "Nothing new to add — your list already covers it.", variant: "success" });
+      onTasksChanged?.();
+    } catch (e: any) {
+      toast({ title: "Couldn't create tasks", body: e.message, variant: "error" });
+    } finally {
+      setCreating(false);
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -89,7 +108,20 @@ function ReadinessDialog({ a }: { a: Application }) {
               ) : (
                 <>Checked against: {data.provenance.source} · last verified {fmtDate(data.provenance.verifiedAt)} · this is a map of what you control, never a prediction.</>
               )}
+              {data.provenance.changedDays !== null && data.provenance.changedDays <= 120 && (
+                <span className="block mt-1 text-primary font-medium">⟳ Requirements changed {fmtDate(data.provenance.changedAt)} ({data.provenance.changedDays}d ago) — this check already runs against the updated profile.</span>
+              )}
             </div>
+            {actionable > 0 && (
+              <div className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2.5">
+                <div className="flex-1 min-w-0 text-[12px] leading-relaxed text-foreground/85">
+                  <b>{actionable} item{actionable === 1 ? "" : "s"} can become work.</b> Gaps and unknowns turn into tasks on this application — you stay the editor; nothing is invented.
+                </div>
+                <Button size="sm" onClick={createTasks} disabled={creating} className="shrink-0">
+                  {creating ? "Adding…" : created ? (created.added > 0 ? `Added ${created.added}` : "All covered") : <><ListPlus size={13} className="mr-1.5" />Turn into tasks</>}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </DialogContent>
@@ -215,7 +247,7 @@ export function ApplicationsView() {
                           <div className={`mt-2 text-[10.5px] font-bold uppercase tracking-wide ${a.decision === "offer" ? "text-primary" : a.decision === "reject" ? "text-destructive" : "text-muted-foreground"}`}>{a.decision === "offer" ? "◆ offer" : a.decision === "reject" ? "✕ rejected" : "… waitlist"}</div>
                         )}
                         <div className="flex items-center gap-3">
-                          <ReadinessDialog a={a} />
+                          <ReadinessDialog a={a} onTasksChanged={load} />
                           <AppEdit a={a} unis={unis} onPatch={patchApp} onDelete={deleteApp} />
                         </div>
                       </div>

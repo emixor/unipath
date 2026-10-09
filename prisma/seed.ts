@@ -170,6 +170,30 @@ async function main() {
     return new Date(daysAgoIso(ageDays));
   };
 
+  // Requirement-change detection: a handful of profiles carry recorded changes
+  // between verifications. Alternate entries are recent (<120 days) so the
+  // "what changed" surfaces are observably live, and older ones show history.
+  // All fictional-but-plausible, consistent with the open-data disclaimer.
+  const CHANGE_SPECS: Record<string, { summary: string; fields: string[] }[]> = {
+    mit: [{ summary: "International tuition updated for the coming academic year.", fields: ["tuitionIntl"] }],
+    asu: [{ summary: "DET 105+ added as an accepted English-test alternative.", fields: ["tests"] }],
+    oxford: [{ summary: "Living-cost estimate raised after the annual student-survey update.", fields: ["livingCost"] }],
+    tum: [{ summary: "Blocked-account figure follows the revised federal rate.", fields: ["visaNotes"] }],
+    "u-amsterdam": [{ summary: "Numerus fixus application deadline moved one week earlier.", fields: ["deadlines"] }],
+    toronto: [{ summary: "International tuition band revised upward for new intakes.", fields: ["tuitionIntl"] }],
+    waterloo: [{ summary: "AIF submission window now opens two weeks earlier.", fields: ["deadlines"] }],
+  };
+  const changeLogFor = (slug: string, idx: number) => {
+    const spec = CHANGE_SPECS[slug];
+    if (!spec) return [];
+    const ageDays = idx % 2 === 0 ? 24 + (idx % 5) * 8 : 170 + (idx % 6) * 25;
+    return spec.map((s, i) => ({
+      date: daysAgoIso(ageDays + i * 55).slice(0, 10),
+      summary: s.summary,
+      fields: s.fields,
+    }));
+  };
+
   for (const [idx, u] of UNIVERSITIES.entries()) {
     await db.university.create({ data: {
       slug: u.slug, name: u.name, country: u.country, countryCode: u.cc, city: u.city, region: u.region,
@@ -179,6 +203,7 @@ async function main() {
       deadlines: JSON.stringify(u.deadlines.map((d) => ({ ...d, date: roll(d.date) }))), tests: JSON.stringify(u.tests), visaNotes: u.visa,
       lat: u.lat, lng: u.lng, ranking: u.rank, avgGpa: u.gpa, avgSat: u.sat ?? 0,
       verifiedAt: verifiedAtFor(u.slug, idx),
+      changeLog: JSON.stringify(changeLogFor(u.slug, idx)),
     }});
   }
   console.log(`  universities: ${UNIVERSITIES.length}`);
@@ -704,10 +729,18 @@ What I ask of the committee is a reading of my trajectory, not my start: a stron
     quote: "the affection the grid showed us maybe four hours a day",
     body: "NEPA love as affection, not complaint — this is the line that makes the opening yours. Keep it exactly as it is.",
     createdAt: new Date(now0 - 4 * day + 60000) } });
-  await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
+  const protectNote = await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
     quote: "it failed eleven times in the workshop before it worked twice on stage",
     body: "Best sentence in the draft. If word count gets tight anywhere, protect this one first.",
     createdAt: new Date(now0 - 4 * day + 120000) } });
+  // Reply threads — the review reads as a conversation, not a verdict. The
+  // student answers a note; the counselor continues the thread.
+  await db.docNoteReply.create({ data: { annotationId: protectNote.id, authorId: amara.id,
+    body: "Moved it to the opening of the Georgia Tech paragraph instead — it sets up the VIP sentence now. Thank you for naming it.",
+    createdAt: new Date(now0 - 3 * day + 3600000) } });
+  await db.docNoteReply.create({ data: { annotationId: protectNote.id, authorId: sophie.id,
+    body: "Even better — check the flow when you send round 2 and I'll confirm it earns the new position.",
+    createdAt: new Date(now0 - 3 * day + 7200000) } });
   await db.docAnnotation.create({ data: { roundId: reviewedRound.id, authorId: sophie.id,
     quote: "how do you engineer reliability into a grid that was never designed to be reliable",
     body: "Resolved in round 2 — the VIP sentence now answers this directly. Marking it addressed.",

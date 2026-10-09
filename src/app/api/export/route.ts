@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const me = await currentUserFromRequest(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
   // Export gathers the entire account — an expensive request worth throttling.
-  const limited = limitOr429(req, `u:${me.id}:export`, 6, 15 * 60_000);
+  const limited = await limitOr429(req, `u:${me.id}:export`, 6, 15 * 60_000);
   if (limited) return limited;
   const format = req.nextUrl.searchParams.get("format") ?? "json";
 

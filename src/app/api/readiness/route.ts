@@ -2,6 +2,8 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { computeReadiness, summarizeReadiness, type ReadinessUniversity, type ReadinessApplication, type ReadinessStudent, type ReadinessContext } from "@/lib/readiness";
+import { readBody } from "@/lib/validate";
+import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -109,6 +111,84 @@ function toReadinessUni(u: any, scholarshipCount: number): ReadinessUniversity {
     languages: parse<string[]>(u.languages, []),
     source: u.source,
     verifiedAt: u.verifiedAt ? new Date(u.verifiedAt).toISOString() : null,
+    changeLog: parse<{ date: string }[]>(u.changeLog, []),
     scholarshipCount,
   };
+}
+
+/**
+ * POST /api/readiness { applicationId, action: "create-tasks" }
+ *
+ * Turns gap/unknown checks into tasks on the student's OWN application —
+ * the bridge from "knowing" to "doing". Anti-spam contract, enforced in code:
+ *  - only gap + unknown checks with at least one action become candidates
+ *    (notes are context, never work);
+ *  - a candidate is SKIPPED when an open task with the same normalized title
+ *    already exists (re-running the check never duplicates work);
+ *  - hard cap of 4 tasks per run, gaps before unknowns.
+ */
+export async function POST(req: NextRequest) {
+  const me = await currentUserFromRequest(req);
+  if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await limitOr429(req, `u:${me.id}:readiness-tasks`, 10, 60 * 60_000);
+  if (limited) return limited;
+
+  const _body = await readBody(req, 4096);
+  if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
+  const b = _body.data as any;
+  if (b.action !== "create-tasks" || !b.applicationId) {
+    return Response.json({ error: "Needs applicationId and action: create-tasks" }, { status: 400 });
+  }
+
+  const app = await db.application.findFirst({
+    where: { id: String(b.applicationId), userId: me.id },
+    include: { university: true },
+  });
+  if (!app) return Response.json({ error: "Not found" }, { status: 404 });
+
+  const [docKinds, openTasks, scholarshipCount] = await Promise.all([
+    db.vaultDoc.findMany({ where: { userId: me.id }, select: { kind: true } }),
+    db.task.findMany({ where: { userId: me.id, done: false }, select: { title: true } }),
+    db.scholarship.count({ where: { universityId: app.universityId } }),
+  ]);
+
+  const student: ReadinessStudent = { grades: me.grades, tests: me.tests, budgetBand: me.budgetBand, field: me.field };
+  const uni = toReadinessUni(app.university as any, scholarshipCount);
+  const application: ReadinessApplication = {
+    program: app.program, degree: app.degree, status: app.status,
+    deadline: app.deadline ? app.deadline.toISOString() : null,
+  };
+  const ctx: ReadinessContext = { docKinds: docKinds.map((d) => d.kind), openTasks };
+  const result = computeReadiness(student, uni, application, ctx);
+
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const existing = new Set(openTasks.map((t) => norm(t.title)));
+
+  const candidates = result.checks
+    .filter((c) => (c.status === "gap" || c.status === "unknown") && c.actions.length > 0)
+    .sort((a, b2) => (a.status === "gap" ? -1 : 1) - (b2.status === "gap" ? -1 : 1));
+
+  const CAP = 4;
+  let added = 0, skipped = 0;
+  for (const c of candidates) {
+    if (added >= CAP) break;
+    const title = `${c.label}: ${c.actions[0]}`.slice(0, 240);
+    if (existing.has(norm(title))) { skipped++; continue; }
+    await db.task.create({
+      data: {
+        userId: me.id,
+        applicationId: app.id,
+        title,
+        detail: `${c.detail}\n\nFrom the readiness check against ${app.university.name}'s Atlas profile (${new Date().toISOString().slice(0, 10)}). Delete it if it isn't your work to do.`,
+      },
+    });
+    existing.add(norm(title));
+    added++;
+  }
+  skipped += Math.max(0, candidates.length - added - skipped);
+
+  const message = added === 0
+    ? "Nothing to add — your open tasks already cover every gap."
+    : `${added} task${added === 1 ? "" : "s"} added${skipped > 0 ? ` · ${skipped} already on your list` : ""}`;
+  return Response.json({ added, skipped, message }, { status: 201 });
 }

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2, PenLine, CheckCircle2, Hourglass, Quote, RefreshCcw } from "lucide-react";
+import { FileLock2, Plus, History, Save, Trash2, FileText, GraduationCap, ScrollText, MailOpen, Award, File, RotateCcw, ChevronDown, ChevronUp, WifiOff, Undo2, PenLine, CheckCircle2, Hourglass, Quote, RefreshCcw, MessageCircle } from "lucide-react";
 
 type Doc = { id: string; name: string; kind: string; content: string; versions: number; updatedAt: string };
 type DocVersion = { content: string; savedAt: string; words: number };
@@ -22,7 +22,8 @@ type ReviewRound = {
   annotations?: Annotation[];
   reviewedAt: string | null; createdAt: string;
 };
-type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
+type AnnotationReply = { id: string; body: string; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
+type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number }; replies?: AnnotationReply[] };
 
 // Offline draft mirror — the $50-phone guarantee: if the connection drops
 // mid-sentence, the unsaved text survives a reload and is offered back.
@@ -98,6 +99,31 @@ export function DocumentsView() {
       }));
       toast({ title: "Could not update note", body: e.message, variant: "error" });
     } finally { setNoteBusy(null); }
+  };
+
+  /* Reply to a margin note — the student answers their counselor's comment
+     without leaving the vault. The thread lives on the note itself. */
+  const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyBusy, setReplyBusy] = useState(false);
+
+  const saveReply = async (roundId: string, a: Annotation) => {
+    const body = (replyDraft[a.id] ?? "").trim();
+    if (!body) return;
+    setReplyBusy(true);
+    try {
+      const r = await api<{ reply: AnnotationReply }>("/api/doc-reviews", {
+        method: "PUT", body: { action: "reply-annotation", annotationId: a.id, body },
+      });
+      setRounds((list) => (list ?? []).map((rr) => rr.id !== roundId ? rr : {
+        ...rr, annotations: (rr.annotations ?? []).map((x) => x.id === a.id ? { ...x, replies: [...(x.replies ?? []), r.reply] } : x),
+      }));
+      setReplyDraft((d) => ({ ...d, [a.id]: "" }));
+      setReplyingTo(null);
+      toast({ title: "Reply sent", body: "Your counselor sees it on the same note — no extra message needed.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not send reply", body: e.message, variant: "error" });
+    } finally { setReplyBusy(false); }
   };
 
   useEffect(() => {
@@ -461,6 +487,40 @@ export function DocumentsView() {
                                             <CheckCircle2 size={11} className={a.resolved ? "text-primary" : ""} />
                                             {a.resolved ? "Addressed — tap to reopen" : "Mark as addressed"}
                                           </button>
+                                          <span className="text-muted-foreground">·</span>
+                                          <button onClick={() => setReplyingTo(replyingTo === a.id ? null : a.id)}
+                                            className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground hover:text-primary transition-colors"
+                                            title="Reply to this note" aria-expanded={replyingTo === a.id}>
+                                            <MessageCircle size={11} /> {a.replies?.length ? `thread (${a.replies.length})` : "reply"}
+                                          </button>
+                                          {(a.replies?.length ?? 0) > 0 && (
+                                            <div className="note-thread mt-2 space-y-1.5" aria-label="Replies on this note">
+                                              {a.replies!.map((rep) => (
+                                                <div key={rep.id} className="note-reply rounded-md bg-secondary/50 px-2.5 py-1.5 text-[11.5px] leading-relaxed">
+                                                  <span className="font-semibold">{rep.author?.name ?? "Unknown"}</span>
+                                                  <span className="text-muted-foreground"> · {ago(rep.createdAt)}</span>
+                                                  <p className="mt-0.5">{rep.body}</p>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                          {replyingTo === a.id && (
+                                            <div className="mt-2 space-y-1.5">
+                                              <textarea value={replyDraft[a.id] ?? ""}
+                                                onChange={(e) => setReplyDraft((d) => ({ ...d, [a.id]: e.target.value }))}
+                                                rows={2} maxLength={600}
+                                                className="w-full rounded-md border hairline bg-card px-2.5 py-1.5 text-[12px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                                placeholder="Answer this note — what you changed, what you decided, or ask back." aria-label="Reply body" />
+                                              <div className="flex justify-end gap-2">
+                                                <button onClick={() => { setReplyingTo(null); setReplyDraft((d) => ({ ...d, [a.id]: "" })); }}
+                                                  className="text-[11px] text-muted-foreground hover:text-foreground px-2 py-1">Cancel</button>
+                                                <button onClick={() => saveReply(r.id, a)} disabled={!(replyDraft[a.id] ?? "").trim() || replyBusy}
+                                                  className="text-[11px] font-medium text-primary-foreground bg-primary hover:bg-primary/90 rounded-md px-2.5 py-1 transition-colors disabled:opacity-50">
+                                                  {replyBusy ? "Sending…" : "Reply"}
+                                                </button>
+                                              </div>
+                                            </div>
+                                          )}
                                         </div>
                                       ))}
                                 </div>

@@ -83,3 +83,32 @@ Every security fix carries a reproducible probe (commands inline in `SECURITY_FI
 | R14-15 | Seed idempotence + provenance dates | reseed run, 7 stale entries verified in DB | deterministic; stale subset present |
 | R14-16 | Production build | **SKIPPED — sandbox cannot run `next build`** (documented round 13) | unverified in-sandbox; tsc+turbopack clean |
 | R14-17 | axe/Lighthouse deep pass | **NOT RUN — no Lighthouse-capable tooling in sandbox** | pending on real hardware (unchanged) |
+
+## Round 15 (residual closure + feature wave)
+
+| # | Check | Method | Result |
+|---|---|---|---|
+| R15-01 | CSP nonce per request | curl -I (repeat) | fresh `nonce-…` each response; prod policy present in code path (`UNIPATH_STRICT_CSP=1` flag) |
+| R15-02 | Inline scripts nonced | DOM eval on served page | all inline scripts carry nonce (1 empty placeholder without — no execution surface) |
+| R15-03 | CSRF/Origin gate survives proxy rename | curl probes | cross-origin POST 403; no-origin 401 (auth, not blocked) |
+| R15-04 | Rate limit persists across restart | 7× export probe → restart → 3× probe | 429 after restart from persisted bucket |
+| R15-05 | Readiness→tasks anti-spam | POST ×2 same app | `{added:2}` then `{added:0, skipped:2}` |
+| R15-06 | Readiness→tasks authz | cross-student / unauth | 404 / 401 |
+| R15-07 | Change notice in readiness dialog | agent-browser, Waterloo | "⟳ Requirements changed Aug 14, 2026 (56d ago)" |
+| R15-08 | Turn-into-tasks CTA | agent-browser | toast "2 tasks added"; button → "Added 2"; tasks linked to application |
+| R15-09 | Change banner + footer on uni detail | agent-browser, MIT | banner + "1 recorded change: Sep 15, 2026" |
+| R15-10 | Compare recent-changes row | agent-browser | CHANGED chip / older history / "none recorded" per column |
+| R15-11 | Desk readiness card + chips | agent-browser (Sophie) | distribution 0/0/7 + undated, 7 chips, attention list w/ top actions |
+| R15-12 | Dashboard caseload pulse readiness line | agent-browser (Sophie) | "0 steady · 0 with unknowns · 7 with gaps" |
+| R15-13 | Reply thread — student side | agent-browser (Amara, vault) | thread (2) → reply → thread (3), reply visible |
+| R15-14 | Reply thread — counselor side | agent-browser (Sophie, desk) | thread (3) visible → reply → thread (4) |
+| R15-15 | Reply-annotation authz | API probe (Mei) | 403 |
+| R15-16 | Scholarship compare ≤3 | agent-browser | cap toast, bar "3 picked · full", 3-column dialog w/ fit rows |
+| R15-17 | Compare fit rows honesty | agent-browser | "Nigeria is eligible" / "bachelor is on their list" / essay row; official-page footer |
+| R15-18 | Plan preset save/load/delete UI | agent-browser (Sophie) | save → appears under Your presets → load swaps editor title |
+| R15-19 | Presets endpoint authz | API probe (Amara) | 403 |
+| R15-20 | Pact rest banner (absent case) | agent-browser (Amara) | no banner on non-rest day; field typed; banner code exercised |
+| R15-21 | Mobile 375px sweep (8 views) | agent-browser set viewport | scrollWidth 375 everywhere incl. scholarships w/ compare bar |
+| R15-22 | Console errors | in-page error listener, full walk | 0 errors |
+| R15-23 | lint / tsc / tests / reseed | bun run lint; tsc --noEmit; bun test; seed | all clean; 27/27; seed idempotent |
+| R15-24 | Production build | **SKIPPED — sandbox limitation (unchanged)** | operator step; strict-CSP flag provided |

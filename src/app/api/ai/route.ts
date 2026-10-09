@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   // Inference is the platform's most expensive operation: 40 runs/hour/user
   // keeps cost bounded without touching a student doing a real work session.
-  const limited = limitOr429(req, `u:${user.id}:ai`, 40, 60 * 60_000);
+  const limited = await limitOr429(req, `u:${user.id}:ai`, 40, 60 * 60_000);
   if (limited) return limited;
   const parsed = await readBody(req, 64_000);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });

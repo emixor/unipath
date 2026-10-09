@@ -16,7 +16,7 @@ type Dash = {
   urgent: { id: string; name: string; program: string; deadline: string; days: number }[];
   deadlineAlert: { count: number; window: number; order: { name: string; deadline: string }[] } | null;
   offerNudge: { university: string; decideBy: string | null } | null;
-  pact: { id: string; goal: string; days: string[]; other: { id: string; name: string; avatarHue: number }; checkedInToday: boolean; myCheckIns: string[]; theirCheckIns: string[] } | null;
+  pact: { id: string; goal: string; days: string[]; other: { id: string; name: string; avatarHue: number }; checkedInToday: boolean; myCheckIns: string[]; theirCheckIns: string[]; otherRestToday?: boolean } | null;
   tasks: { open: { id: string; title: string; due: string | null; done: boolean; estimateMins: number; assignedBy?: string }[]; overdue: number; today: number; totalOpen: number };
   roadmap: { title: string; quarters: { q: string; label: string; items: { id: string; label: string; done: boolean; tag: string }[] }[]; targetDate: string; goal: string } | null;
   events: { id: string; title: string; startAt: string; kind: string; mode: string; host: { name: string; avatarHue: number }; joined: boolean }[];
@@ -24,7 +24,7 @@ type Dash = {
   activity: { day: string; points: number }[];
   radar: RadarEntry[];
   wellbeing: { today: { mood: number; energy: number; load: number; note: string } | null; last4: { day: string; mood: number; energy: number; load: number }[]; nudge: { days: number } | null };
-  roster: { students: number; deadlinesSoon: number; flagged: number; notes: number; next: { name: string; university: string; days: number }[] } | null;
+  roster: { students: number; deadlinesSoon: number; flagged: number; notes: number; next: { name: string; university: string; days: number }[]; readiness?: { steady: number; unknowns: number; attention: number; undated: number } } | null;
 };
 
 export function DashboardView() {
@@ -116,6 +116,12 @@ export function DashboardView() {
                 </ol>
               ) : (
                 <p className="text-sm mt-1">No deadlines in the next three weeks. A good window for the conversations you've been postponing.</p>
+              )}
+              {d.roster.readiness && (
+                <p className="text-[12.5px] text-muted-foreground mt-2.5 leading-relaxed">
+                  Readiness on next-dated applications: <b className="text-primary">{d.roster.readiness.steady} steady</b> · {d.roster.readiness.unknowns} with unknowns · <b className={d.roster.readiness.attention > 0 ? "text-accent" : "font-normal"}>{d.roster.readiness.attention} with gaps</b>
+                  {d.roster.readiness.undated > 0 && <> · {d.roster.readiness.undated} with nothing dated</>}. Full breakdown on the desk.
+                </p>
               )}
               <Button size="sm" variant="secondary" className="mt-3" onClick={() => go("roster")}>Open Counselor Desk <ArrowRight size={13} className="ml-1" /></Button>
             </div>
@@ -236,6 +242,12 @@ export function DashboardView() {
                   <span className="text-[11px] text-muted-foreground">with {d.pact.other.name}</span>
                 </div>
                 <p className="text-sm mt-1 mb-3">"{d.pact.goal}"</p>
+                {d.pact.otherRestToday && (
+                  <div role="status" className="rest-banner rounded-lg border border-primary/30 bg-primary/6 px-3.5 py-2.5 text-[12.5px] leading-relaxed mb-3">
+                    <Sun size={13} className="inline text-primary mr-1.5 -mt-0.5" aria-hidden="true" />
+                    <b>{d.pact.other.name.split(" ")[0]} is resting today.</b> Hold the space — rest is chosen, not missed. Showing up anyway is still allowed; it just clears the dot.
+                  </div>
+                )}
                 <div className="space-y-1.5 rounded-lg border hairline bg-secondary/25 p-3 max-w-sm">
                   {dots(d.pact.myCheckIns, "You")}
                   {dots(d.pact.theirCheckIns, d.pact.other.name.split(" ")[0])}

@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   // DMs create notifications on the recipient — velocity-capped.
-  const limited = limitOr429(req, `u:${user.id}:dm`, 30, 60_000);
+  const limited = await limitOr429(req, `u:${user.id}:dm`, 30, 60_000);
   if (limited) return limited;
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });

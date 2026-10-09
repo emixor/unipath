@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  const limited = limitOr429(req, `u:${me.id}:event-create`, 10, 60 * 60_000);
+  const limited = await limitOr429(req, `u:${me.id}:event-create`, 10, 60 * 60_000);
   if (limited) return limited;
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });

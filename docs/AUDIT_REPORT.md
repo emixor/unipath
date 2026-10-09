@@ -224,3 +224,55 @@ Environment note (not a product defect): `GET /api/health` 404 — the health ro
 3. Counselor-side readiness overviews (the desk already aggregates deadlines; readiness extends it) — docs/product-innovation-roadmap.md #23.
 4. Readiness → task auto-generation with anti-spam controls (#12).
 5. Production build smoke + compose exercise on a machine that can run it; add `db:push + seed` verification to the deploy runbook (R14-01).
+
+---
+
+# Round 15 addendum — residual closure + feature wave (CSP/limiter + 6 features)
+
+**Scope:** closure of both open security residuals from rounds 13–14, plus the top-4 next-phase features from the R14 list and 2 further feature builds. Verdict improved **81 → 84/100**; remaining conditions are environment-only (production-build smoke on real infra; full axe pass on real hardware).
+
+## R15.1 Security residuals — CLOSED
+
+| Residual | Round opened | Status | Closure evidence |
+|---|---|---|---|
+| CSP `unsafe-inline`/`unsafe-eval` for scripts | R13 | **FIXED (PATCH-15)** | `src/proxy.ts` mints a per-request 128-bit nonce; prod policy `'self' 'nonce-…' 'strict-dynamic'`; every inline script on the served page carries `nonce=`; header probe shows a fresh nonce per request; CSRF/Origin gate re-probed unchanged |
+| Rate limiter per-process / lost on restart | R13 | **FIXED (PATCH-16)** | Fixed windows persisted in `RateLimitBucket` (SQLite); probe: 7th export call 429 → full server restart → still 429 from the persisted bucket |
+
+Remaining accepted residuals: production-build smoke + compose exercise (operator environment), Lighthouse/axe on real hardware, Redis-backed limiter/presence before any horizontal scale, XTransformPort internal proxy (deployment plane).
+
+## R15.2 What was built (features)
+
+1. **Requirement-change detection** — `University.changeLog` + recent-change banners on university detail, a Compare row with a `changed` chip, and readiness provenance `changedAt/changedDays` with an in-dialog re-check note.
+2. **Readiness → tasks bridge** — server-side recompute + anti-spam task creation (dedupe by normalized title, cap 4, notes never become work); probed: run 1 adds, run 2 skips, cross-student 404.
+3. **Caseload readiness overview** — same deterministic engine, counselor-eye view: per-student chip + desk distribution card (steady/unknowns/attention + undated) + dashboard pulse line. Undated students are "undated", never "at risk".
+4. **Margin-note reply threads** — `DocNoteReply`, parties-only gate (non-party 403 probed), student replies in vault, counselor replies in desk, notifications both ways, seeded demo thread.
+5. **Scholarship multi-compare** — ≤3 columns, floating bar, honest fit rows (level/country/field/GPA bar/essay) in the readiness grammar; "official page is the final word" footer.
+6. **Counselor plan presets + pact rest banner** — personal presets (save from any customized draft, load, delete, cap 12) with the share-time sanitizer; dashboard pact card shows a calm rest-day banner when the partner is resting (rest communicated, never a miss).
+
+## R15.3 Verification record
+
+- tsc strict clean; ESLint clean; 27/27 readiness tests green; reseed pristine; homepage + relay healthy; **0 JS errors** across the full walk (landing → Amara dashboard → Command Center readiness dialogs (change notice + task CTA) → vault thread reply → scholarship compare → logout → Sophie desk (readiness card, chips, share-plan preset save/load, review dialog thread reply) → MIT detail banner → Compare row).
+- Mobile: 375px scrollWidth exact on Atlas, Scholarships (+compare bar), Dashboard, Command Center, Desk, Messages, Vault, Wellbeing.
+- New-model probes: reply-annotation 403 for non-party; presets endpoint 403 for students; rate-limit bucket survives restart.
+
+## R15.4 Release gate re-assessment
+
+| Gate | Status | Evidence |
+|---|---|---|
+| No unresolved P0/P1 | **PASS** | Both R13/R14 residuals closed with probes |
+| No known exploitable vuln in scope | **PASS** | Strict-dynamic CSP live; shared limiter live; no new authz surface (all new endpoints session-scoped and probed) |
+| Critical journeys E2E | **PASS** | Extended walk above incl. all six new features |
+| Business rules & persisted state verified | **PASS** | 27 unit tests + new anti-spam/authz/persistence probes |
+| Production build succeeds | **UNVERIFIED (environment)** | unchanged — operator step; strict-CSP flag (`UNIPATH_STRICT_CSP=1`) provided for pre-deploy browser verification |
+| No severe a11y defect on critical journey | **PASS (spot)** | new UI uses the established aria/role grammar; full axe pass still pending |
+| Deployment config & migrations verified | **PASS w/ note** | PRISMA_REV 13; db:push + reseed exercised twice this round |
+
+**Weighted overall: 84 / 100 — CONDITIONAL GO.** Conditions now environment-only: run `next build` + compose smoke + strict-CSP browser pass on real infra; axe/Lighthouse on real hardware.
+
+## R15.5 Next actions (priority order)
+
+1. Production build + compose exercise on deploy-capable hardware; run the strict-CSP browser pass (`UNIPATH_STRICT_CSP=1 next dev` locally first if needed).
+2. axe-core + Lighthouse deep pass on real hardware.
+3. Shared chat presence/typing remains in-memory — move to the DB like the limiter (or Redis) if a second process is ever added.
+4. Requirement-change detection is seed-driven — wire the community re-verification flow (roadmap §9) to append real changeLog entries.
+5. Caseload digest per-student export (desk), readiness→task suggestions for counselors (proposal, not auto-create), student-side readiness on ALL applications (currently next-dated per student).

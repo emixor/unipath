@@ -12,6 +12,12 @@ export type RosterStudent = {
     field: string; stage: string; level: string; verified: string;
     grade: string; streak: number; lastActiveDay: string;
   };
+  readiness?: {
+    applicationId: string; university: string; program: string; deadline: string | null;
+    counts: { ok: number; note: number; gap: number; unknown: number };
+    status: "steady" | "unknowns" | "attention";
+    verdict: string; topActions: string[];
+  } | null;
   stats: {
     apps: number; byStatus: Record<string, number>; submitted: number;
     decisions: number; offers: number; docs: number; openTasks: number; overdueTasks: number;
@@ -33,6 +39,10 @@ export type RosterData = {
     notes: { total: number; open: number };
     docs: { doc: string; student: string; count: number }[];
     passages: { quote: string; count: number; students: string[] }[];
+  };
+  readinessDistribution?: {
+    steady: number; unknowns: number; attention: number; undated: number;
+    attentionList: { name: string; studentId: string; university: string; gaps: number; unknowns: number; topAction: string }[];
   };
   summary: { students: number; appsInFlight: number; deadlinesSoon: number; flagged: number; totalOffers: number };
 };
@@ -79,6 +89,7 @@ export type University = {
   deadlines: { intake: string; date: string; note: string }[]; tests: string[];
   visaNotes: string; lat: number; lng: number; ranking: number; avgGpa: number; avgSat: number;
   source?: string; verifiedAt?: string | null;
+  changeLog?: { date: string; summary: string; fields: string[] }[];
   scholarshipCount?: number;
 };
 

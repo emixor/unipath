@@ -21,6 +21,20 @@ function verifiedCell(u: University) {
   );
 }
 
+function changesCell(u: University) {
+  const changes = u.changeLog ?? [];
+  if (changes.length === 0) return <span className="text-muted-foreground">none recorded</span>;
+  const latest = changes[0];
+  const days = Math.floor((Date.now() - new Date(latest.date + "T12:00:00Z").getTime()) / 86400000);
+  const recent = days <= 120;
+  return (
+    <span className={cn("text-xs leading-relaxed block", recent ? "text-primary font-medium" : "text-muted-foreground")}>
+      {recent && <span className="change-chip" aria-label="changed recently">changed</span>}
+      {latest.summary}{changes.length > 1 && <span className="text-muted-foreground"> +{changes.length - 1} earlier</span>}
+    </span>
+  );
+}
+
 export function CompareView() {
   const { compareIds, toggleCompare, go } = useApp();
   const [unis, setUnis] = useState<University[]>([]);
@@ -50,6 +64,7 @@ export function CompareView() {
     { label: "Cohort SAT", get: (u) => (u.avgSat ? String(u.avgSat) : "—") },
     { label: "Tests", get: (u) => u.tests.join("; ") || "—" },
     { label: "Data verified", get: (u) => verifiedCell(u) },
+    { label: "Recent changes", get: (u) => changesCell(u) },
     { label: "Visa notes", get: (u) => <span className="text-xs text-muted-foreground leading-relaxed">{u.visaNotes || "—"}</span> },
   ];
 

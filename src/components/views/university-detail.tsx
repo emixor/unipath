@@ -5,7 +5,7 @@ import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
 import { PullQuote, Stat } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle } from "lucide-react";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History } from "lucide-react";
 import type { University, Scholarship } from "@/lib/types";
 
 export function UniversityDetail({ id }: { id: string }) {
@@ -26,6 +26,8 @@ export function UniversityDetail({ id }: { id: string }) {
   const verifiedAt = uni.verifiedAt ? new Date(uni.verifiedAt) : null;
   const staleDays = verifiedAt ? Math.floor((Date.now() - verifiedAt.getTime()) / 86400000) : null;
   const stale = staleDays !== null && staleDays > 365;
+  const changes = uni.changeLog ?? [];
+  const recentChange = changes.find((c) => Date.now() - new Date(c.date + "T12:00:00Z").getTime() <= 120 * 86400000) ?? null;
 
   const hue = (uni.name.length * 37) % 360;
   const totalCost = uni.tuitionIntl + uni.livingCost;
@@ -72,6 +74,17 @@ export function UniversityDetail({ id }: { id: string }) {
           <AlertTriangle size={17} className="text-accent mt-0.5 shrink-0" />
           <div className="text-[13px] leading-relaxed">
             <b>Stale data warning.</b> This profile was last verified {staleDays} days ago — over a year. Deadlines, tuition and requirements drift; confirm anything decision-critical on {uni.website ? <a href={uni.website} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">the official site</a> : "the official site"}.
+          </div>
+        </div>
+      )}
+
+      {/* ——— Requirement-change detection: what moved since you last looked ——— */}
+      {recentChange && (
+        <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-primary/35 bg-primary/6 px-4 py-3.5 change-recent">
+          <History size={17} className="text-primary mt-0.5 shrink-0" />
+          <div className="text-[13px] leading-relaxed min-w-0">
+            <b>Changed since your last look:</b> {recentChange.summary} <span className="text-muted-foreground whitespace-nowrap">({fmtDate(recentChange.date)})</span>
+            {changes.length > 1 && <span className="block mt-1 text-muted-foreground">{changes.length - 1} earlier change{changes.length - 1 === 1 ? "" : "s"} in this profile's history, below.</span>}
           </div>
         </div>
       )}
@@ -177,6 +190,12 @@ export function UniversityDetail({ id }: { id: string }) {
         <span>Data: {uni.source || "open data"}</span>
         <span aria-hidden="true">·</span>
         <span>Last verified {verifiedAt ? fmtDate(uni.verifiedAt) : "—"}{staleDays !== null ? ` (${staleDays}d ago)` : ""}</span>
+        {changes.length > 0 && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1"><History size={11} aria-hidden="true" /> {changes.length} recorded change{changes.length === 1 ? "" : "s"}: {changes.map((c) => fmtDate(c.date)).join(", ")}</span>
+          </>
+        )}
         <span aria-hidden="true">·</span>
         <span>Community-maintained, non-authoritative — always confirm with the university before acting.</span>
       </footer>

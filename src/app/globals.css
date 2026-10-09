@@ -564,3 +564,84 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .readiness-card::after { transition: none; }
 }
+
+/* ————————————————————— Round 15 additions —————————————————————
+   Rest-first pacts, requirement-change detection, note reply threads,
+   plan presets, and the scholarship compare grammar. Everything follows
+   the established rules: hairline borders, one accent whisper, 150–250ms
+   transitions, reduced-motion guards. */
+
+/* Rest-day banner — a calm teal wash, deliberately NOT alarm-shaped. Rest is
+   chosen, so the banner breathes instead of blinking. */
+.rest-banner {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--primary) 7%, transparent), color-mix(in oklab, var(--primary) 3%, transparent) 70%);
+}
+.rest-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(90% 130% at 0% 50%, color-mix(in oklab, var(--primary) 6%, transparent), transparent 60%);
+}
+
+/* Requirement-change chip in Compare — small, uppercase, primary; the visual
+   opposite of the dashed stale warning (new info, not old data). */
+.change-chip {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  border-radius: 4px;
+  padding: 1.5px 6px;
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+
+/* Recent-change banner on university detail — mirrors provenance-stale but in
+   primary (informational), with a one-time slide so the eye finds it. */
+.change-recent { animation: change-in 250ms ease-out; }
+@keyframes change-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Note reply threads — a nested rail that echoes the margin-rail language:
+   thin primary rail, slightly indented, alternating replies separated by
+   hairline weight. Reads as conversation, not new content blocks. */
+.note-thread { border-left: 2px solid color-mix(in oklab, var(--primary) 30%, transparent); margin-left: 3px; padding-left: 10px; }
+.note-reply { position: relative; }
+.note-reply::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 0;
+  bottom: auto;
+  width: 2px;
+  height: 8px;
+  background: color-mix(in oklab, var(--primary) 30%, transparent);
+}
+
+/* Plan presets — the row is quiet until hovered; the accent border on hover
+   says "this loads a plan" without a permanent highlight fighting the catalog
+   buttons below. */
+.preset-row { transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+
+/* Scholarship compare bar — floating pill. Rise-in keeps it from yanking the
+   eye; backdrop blur keeps it legible over long card grids. */
+.sch-compare-bar { animation: compare-rise 200ms ease-out; }
+@keyframes compare-rise {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.compare-chip { transition: background-color 150ms ease-out, color 150ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rest-banner::after, .sch-compare-bar { animation: none; }
+  .change-recent { animation: none; }
+  .preset-row, .compare-chip { transition: none; }
+}

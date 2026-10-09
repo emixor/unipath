@@ -74,6 +74,8 @@ model User {
   reviewsRequested DocReview[]        @relation("docReviewsStudent")
   reviewsGiven     DocReview[]        @relation("docReviewsCounselor")
   annotations      DocAnnotation[]    @relation("docAnnotations")
+  noteReplies      DocNoteReply[]     @relation("docNoteReplies")
+  planPresets      PlanPreset[]       @relation("planPresets")
   roommateProfile  RoommateProfile?
   plansReceived    RoadmapProposal[]  @relation("planStudent")
   plansGiven       RoadmapProposal[]  @relation("planCounselor")
@@ -118,6 +120,7 @@ model University {
   avgSat           Int               @default(0) // 0 = not used
   source           String            @default("Wikidata + univ.cc (WHED)")
   verifiedAt       DateTime? // when this profile's facts were last human-checked (null = never)
+  changeLog        String            @default("[]") // JSON [{date, summary, fields}] — detected requirement/data changes between verifications
   applications     Application[]
   scholarships     Scholarship[]
   offers           Offer[]
@@ -231,6 +234,49 @@ model DocAnnotation {
   resolved  Boolean   @default(false)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  replies   DocNoteReply[]
+}
+
+// Reply threads on margin notes — the student answers their counselor's note
+// (and vice versa) so a review reads as a conversation, not a verdict.
+model DocNoteReply {
+  id           String        @id @default(cuid())
+  annotationId String
+  annotation   DocAnnotation @relation(fields: [annotationId], references: [id], onDelete: Cascade)
+  authorId     String
+  author       User          @relation("docNoteReplies", fields: [authorId], references: [id], onDelete: Cascade)
+  body         String
+  createdAt    DateTime      @default(now())
+
+  @@index([annotationId, createdAt])
+}
+
+// Shared rate-limit buckets. In-memory limiting is per-process; persisting the
+// fixed window in SQLite makes limits survive restarts and hold across every
+// process that shares this database — the honest middle ground before Redis.
+model RateLimitBucket {
+  key        String   @id // scope + identity + window start are hashed into the key
+  count      Int      @default(0)
+  resetAt    DateTime
+  updatedAt  DateTime @updatedAt
+
+  @@index([resetAt])
+}
+
+// Counselor-authored plan presets — a customized plan worth reusing. Presets
+// are personal to the counselor (never shared between accounts) and are the
+// raw payload shape, so loading one is exactly like re-opening a draft.
+model PlanPreset {
+  id          String   @id @default(cuid())
+  counselorId String
+  counselor   User     @relation("planPresets", fields: [counselorId], references: [id], onDelete: Cascade)
+  title       String
+  templateId  String   @default("") // provenance: which catalog template it grew from
+  payload     String   @default("[]") // JSON [{label, items:[{label, tag}]}]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([counselorId, updatedAt])
 }
 
 model Offer {

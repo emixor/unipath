@@ -41,6 +41,10 @@ export interface ReadinessResult {
     verifiedAt: string | null;
     stale: boolean;
     staleDays: number | null;
+    /** Most recent recorded change on the university profile (ISO date), if any. */
+    changedAt: string | null;
+    /** Days since that change — surfaced so fresh changes trigger a re-check. */
+    changedDays: number | null;
   };
 }
 
@@ -62,6 +66,8 @@ export interface ReadinessUniversity {
   languages: string[];
   source: string;
   verifiedAt: string | Date | null;
+  /** Recorded profile changes [{date}] — dates drive the re-check nudge. */
+  changeLog?: { date: string }[];
   scholarshipCount: number;
 }
 
@@ -507,6 +513,10 @@ export function computeReadiness(
   const staleDays = verifiedAt ? Math.floor((now.getTime() - verifiedAt.getTime()) / DAY) : null;
   const stale = staleDays !== null && staleDays > 365;
 
+  const changeDates = (uni.changeLog ?? []).map((c) => new Date(c.date)).filter((d) => !isNaN(d.getTime()));
+  const latestChange = changeDates.length ? new Date(Math.max(...changeDates.map((d) => d.getTime()))) : null;
+  const changedDays = latestChange ? Math.floor((now.getTime() - latestChange.getTime()) / DAY) : null;
+
   const verdict = buildVerdict(counts, app.status, stale);
 
   return {
@@ -518,6 +528,8 @@ export function computeReadiness(
       verifiedAt: verifiedAt ? verifiedAt.toISOString() : null,
       stale,
       staleDays,
+      changedAt: latestChange ? latestChange.toISOString().slice(0, 10) : null,
+      changedDays,
     },
   };
 }

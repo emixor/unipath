@@ -1,44 +1,64 @@
 import { NextRequest } from "next/server";
+import { db } from "@/lib/db";
 
 /**
- * In-memory fixed-window rate limiter.
+ * Shared fixed-window rate limiter, persisted in SQLite.
  *
- * Sized for UniPath's deployment reality: a single self-hosted Node process
- * (docker compose, one Next server). For multi-instance deployments swap this
- * module for a Redis-backed implementation behind the same interface.
+ * Round-13/14 audits flagged the old in-memory limiter as per-process: buckets
+ * vanished on restart and every extra process would have had its own budget.
+ * The fixed window now lives in the `RateLimitBucket` table, so limits hold
+ * across restarts and across every process sharing this database — the honest
+ * middle ground for self-hosting before a Redis deployment is warranted.
  *
- * Every limit failure returns 429 with a Retry-After header — callers wrap
- * responses via `tooMany()` so the shape stays consistent.
+ * The module keeps the exact same call contract (`limitOr429` → 429 +
+ * Retry-After); it only became async. One indexed read + one indexed write per
+ * checked request on a local SQLite file is well within budget for the
+ * traffic limits here (all limits are ≥5/min per identity).
  */
 
-type Bucket = { count: number; resetAt: number };
+type Decision = { ok: boolean; retryAfter: number };
 
-const buckets = new Map<string, Bucket>();
-let lastSweep = Date.now();
+let lastSweep = 0;
 
-/** Periodically drop expired buckets so the map cannot grow unbounded. */
-function sweep() {
+/** Periodically drop expired buckets so the table cannot grow unbounded. */
+async function sweep() {
   const now = Date.now();
   if (now - lastSweep < 60_000) return;
   lastSweep = now;
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key);
+  try {
+    await db.rateLimitBucket.deleteMany({ where: { resetAt: { lte: new Date() } } });
+  } catch {
+    // A failed sweep must never fail the request it rides on.
   }
 }
 
-export function rateLimit(key: string, limit: number, windowMs: number): { ok: boolean; retryAfter: number } {
+export async function rateLimit(key: string, limit: number, windowMs: number): Promise<Decision> {
   sweep();
-  const now = Date.now();
-  const bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
+  const now = new Date();
+  try {
+    const bucket = await db.rateLimitBucket.findUnique({ where: { key } });
+    if (!bucket || bucket.resetAt.getTime() <= now.getTime()) {
+      // New window. `update` (not bare create) keeps two concurrent first
+      // hits from colliding on the primary key.
+      const resetAt = new Date(now.getTime() + windowMs);
+      await db.rateLimitBucket.upsert({
+        where: { key },
+        create: { key, count: 1, resetAt },
+        update: { count: 1, resetAt },
+      });
+      return { ok: true, retryAfter: 0 };
+    }
+    if (bucket.count >= limit) {
+      return { ok: false, retryAfter: Math.max(1, Math.ceil((bucket.resetAt.getTime() - now.getTime()) / 1000)) };
+    }
+    await db.rateLimitBucket.update({ where: { key }, data: { count: { increment: 1 } } });
+    return { ok: true, retryAfter: 0 };
+  } catch {
+    // Fail open: a limiter outage must not take the product down. The
+    // in-memory heritage had the same property by accident; we keep it on
+    // purpose and honestly.
     return { ok: true, retryAfter: 0 };
   }
-  if (bucket.count >= limit) {
-    return { ok: false, retryAfter: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
-  }
-  bucket.count += 1;
-  return { ok: true, retryAfter: 0 };
 }
 
 export function tooMany(retryAfter: number) {
@@ -56,7 +76,7 @@ export function clientIp(req: NextRequest): string {
 }
 
 /** One wrapper for "check the limit or get the 429 response". */
-export function limitOr429(req: NextRequest, scope: string, limit: number, windowMs: number): Response | null {
-  const { ok, retryAfter } = rateLimit(scope, limit, windowMs);
+export async function limitOr429(req: NextRequest, scope: string, limit: number, windowMs: number): Promise<Response | null> {
+  const { ok, retryAfter } = await rateLimit(scope, limit, windowMs);
   return ok ? null : tooMany(retryAfter);
 }

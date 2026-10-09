@@ -18,7 +18,7 @@ import {
   ClipboardList, CalendarDays, FileLock2, ListTodo, Flag, StickyNote, Pin,
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
   UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw, Route,
-  SlidersHorizontal, Plus, ArrowUp, ArrowDown, Lightbulb,
+  SlidersHorizontal, Plus, ArrowUp, ArrowDown, Lightbulb, ShieldCheck, Save, Trash2 as TrashIcon,
 } from "lucide-react";
 
 /**
@@ -72,7 +72,14 @@ function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
 }
 
 export type ReviewRound = NonNullable<RosterStudent["reviews"]>[number];
-type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
+type AnnReply = { id: string; body: string; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
+type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number }; replies?: AnnReply[] };
+
+const READINESS_META: Record<"steady" | "unknowns" | "attention", { word: string; cls: string; title: string }> = {
+  steady: { word: "steady", cls: "readiness-ok", title: "No gaps and nothing unknowable on their next-dated application" },
+  unknowns: { word: "unknowns", cls: "readiness-unknown", title: "Missing profile or Atlas data on their next-dated application — a conversation, not a warning" },
+  attention: { word: "gaps", cls: "readiness-gap", title: "Concrete gaps to close on their next-dated application" },
+};
 
 /** Split the draft into plain/highlighted segments so every margin note pins
  *  to its exact passage. Whitespace-collapsed matching mirrors the server. */
@@ -182,6 +189,23 @@ function StudentCard({ s, me, onFlag, onNote, onAssign, onPlan, onRetract, onRev
           <span className="tabular-nums">{s.stats.offers} offer{s.stats.offers === 1 ? "" : "s"}</span>
         </div>
       </div>
+
+      {/* readiness on their next-dated application — same engine the student sees */}
+      {s.readiness && (() => {
+        const meta = READINESS_META[s.readiness.status];
+        return (
+          <div className="px-4 pb-3" title={`${meta.title} — ${s.readiness.verdict}`}>
+            <div className="flex items-center gap-1.5 text-[11.5px] flex-wrap min-w-0">
+              <ShieldCheck size={13} className="text-primary shrink-0" aria-hidden="true" />
+              <span className="text-muted-foreground shrink-0">readiness · {s.readiness.university.length > 26 ? s.readiness.university.slice(0, 26) + "…" : s.readiness.university}:</span>
+              <span className={cn("readiness-pill", meta.cls)}>{meta.word}</span>
+              {s.readiness.counts.gap > 0 && <span className="tabular-nums text-muted-foreground">{s.readiness.counts.gap} gap{s.readiness.counts.gap === 1 ? "" : "s"}</span>}
+              {s.readiness.counts.unknown > 0 && <span className="tabular-nums text-muted-foreground">{s.readiness.counts.unknown} unknown{s.readiness.counts.unknown === 1 ? "" : "s"}</span>}
+              {s.readiness.topActions.length > 0 && <span className="text-muted-foreground truncate hidden md:inline">— {s.readiness.topActions[0]}</span>}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* signals — each states why it fired */}
       {s.signals.length > 0 && (
@@ -383,6 +407,8 @@ export function RosterView() {
   const [savingPlan, setSavingPlan] = useState(false);
   const [planCustom, setPlanCustom] = useState(false);
   const [planDraft, setPlanDraft] = useState<{ title: string; quarters: PlanDraftQuarter[] } | null>(null);
+  const [presets, setPresets] = useState<{ id: string; title: string; templateId: string; quarters: number; steps: number }[]>([]);
+  const [savingPreset, setSavingPreset] = useState(false);
 
   // review draft dialog — read the shared text, answer with a structured review
   const [reviewFor, setReviewFor] = useState<{ round: ReviewRound; student: RosterStudent } | null>(null);
@@ -508,6 +534,54 @@ export function RosterView() {
     } finally { setSavingPlan(false); }
   };
 
+  /* Presets — a customized plan worth reusing. Save the current draft under a
+     name; load it back as a starting point for the next student. Personal to
+     this counselor by construction (server scopes to session user). */
+  const savePreset = async () => {
+    if (!planDraft) return;
+    setSavingPreset(true);
+    try {
+      await api("/api/roadmap-proposals", {
+        method: "POST",
+        body: {
+          action: "save-preset",
+          title: planDraft.title.trim() || "Untitled preset",
+          templateId: planTpl,
+          payload: planDraft.quarters.map((q) => ({ label: q.label, items: q.items.map(({ label, tag }) => ({ label: label.trim(), tag })) })),
+        },
+      });
+      const r = await api<{ presets: typeof presets }>("/api/roadmap-proposals?presets=1");
+      setPresets(r.presets);
+      toast({ title: "Preset saved", body: `\u201c${planDraft.title.trim()}\u201d is now yours to reuse — pick it from Your presets next time.`, variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not save preset", body: e.message, variant: "error" });
+    } finally { setSavingPreset(false); }
+  };
+
+  const deletePreset = async (id: string, title: string) => {
+    try {
+      await api("/api/roadmap-proposals", { method: "DELETE", body: { presetId: id } });
+      setPresets((list) => list.filter((p) => p.id !== id));
+      toast({ title: "Preset removed", body: `\u201c${title}\u201d is gone. Shared plans already sent are not affected.` });
+    } catch (e: any) {
+      toast({ title: "Could not remove preset", body: e.message, variant: "error" });
+    }
+  };
+
+  const loadPreset = (id: string) => {
+    const p = presets.find((x) => x.id === id);
+    if (!p) return;
+    api<{ presets: { id: string; title: string; templateId: string; payload: PlanDraftQuarter[] }[] }>("/api/roadmap-proposals?presets=1")
+      .then((r) => {
+        const found = r.presets.find((x) => x.id === id);
+        if (!found || !found.payload?.length) return;
+        setPlanTpl(PLAN_TEMPLATES.some((t) => t.id === found.templateId) ? found.templateId : PLAN_TEMPLATES[0].id);
+        setPlanDraft({ title: found.title, quarters: found.payload.map((q) => ({ label: q.label, items: q.items.map((it) => ({ label: it.label, tag: it.tag })) })) });
+        setPlanCustom(true);
+      })
+      .catch(() => toast({ title: "Could not load preset", variant: "error" }));
+  };
+
   /* Plan-draft editing — bend the template, never break it. Empty steps are
      blocked at send time (the Share button disables) so the student never
      receives a hollow milestone. */
@@ -590,6 +664,29 @@ export function RosterView() {
     } catch (e: any) {
       toast({ title: "Could not remove note", body: e.message, variant: "error" });
     }
+  };
+
+  /* Reply threads on margin notes — the conversation continues. Both parties
+     can reply; the counselor also reads the student's answers here. */
+  const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [savingReply, setSavingReply] = useState(false);
+
+  const saveReply = async (a: Annotation) => {
+    const body = (replyDraft[a.id] ?? "").trim();
+    if (!body) return;
+    setSavingReply(true);
+    try {
+      const r = await api<{ reply: AnnReply }>("/api/doc-reviews", {
+        method: "PUT", body: { action: "reply-annotation", annotationId: a.id, body },
+      });
+      setAnnotations((list) => list.map((x) => (x.id === a.id ? { ...x, replies: [...(x.replies ?? []), r.reply] } : x)));
+      setReplyDraft((d) => ({ ...d, [a.id]: "" }));
+      setReplyingTo(null);
+      toast({ title: "Reply added", body: "The thread lives on the note — they'll see it next time they open this round.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not reply", body: e.message, variant: "error" });
+    } finally { setSavingReply(false); }
   };
 
   const submitReview = async () => {
@@ -679,6 +776,36 @@ export function RosterView() {
             <Stat value={data.summary.totalOffers} label="offers on desks" />
           </div>
 
+          {/* caseload readiness — honest buckets from the same engine the students see */}
+          {data.readinessDistribution && (data.readinessDistribution.steady + data.readinessDistribution.unknowns + data.readinessDistribution.attention) > 0 && (
+            <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4">
+              <div className="flex items-center gap-2 mb-2.5">
+                <ShieldCheck size={14} className="text-primary shrink-0" aria-hidden="true" />
+                <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Caseload readiness · next-dated application per student</span>
+                <span className="ml-auto text-[10.5px] text-muted-foreground hidden md:inline">same engine students see — never a prediction</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 mb-1">
+                <span className="readiness-pill readiness-ok">{data.readinessDistribution.steady} steady</span>
+                <span className="readiness-pill readiness-unknown">{data.readinessDistribution.unknowns} with unknowns</span>
+                <span className="readiness-pill readiness-gap">{data.readinessDistribution.attention} with gaps</span>
+                {data.readinessDistribution.undated > 0 && (
+                  <span className="text-[11px] text-muted-foreground">· {data.readinessDistribution.undated} with nothing dated yet</span>
+                )}
+              </div>
+              {data.readinessDistribution.attentionList.length > 0 && (
+                <ul className="mt-2.5 space-y-1.5">
+                  {data.readinessDistribution.attentionList.map((r, i) => (
+                    <li key={i} className="text-[12px] leading-relaxed flex gap-2 flex-wrap">
+                      <span className="font-medium">{r.name}</span>
+                      <span className="text-muted-foreground">· {r.university} — {r.gaps} gap{r.gaps === 1 ? "" : "s"}{r.unknowns ? `, ${r.unknowns} unknown${r.unknowns === 1 ? "" : "s"}` : ""}</span>
+                      {r.topAction && <span className="text-muted-foreground/90 min-w-0 basis-full md:basis-auto md:ml-auto md:max-w-[46%] truncate" title={r.topAction}>→ {r.topAction}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* desk insights — reflection on your own margin-note history */}
           {(data.insights.notes.total > 0) && (
             <div className="desk-insights border hairline rounded-xl bg-card px-5 py-4 mb-6">
@@ -761,7 +888,13 @@ export function RosterView() {
                   onFlag={(flag) => setFlag(s, flag)}
                   onNote={() => { setNoteFor(s); setNoteBody(""); setNotePinned(false); }}
                   onAssign={() => { setAssignFor(s); setTaskTitle(""); setTaskDetail(""); setTaskDue(""); setTaskEst(""); setTaskApp(""); }}
-                  onPlan={() => { setPlanFor(s); setPlanTpl(""); setPlanMsg(""); setPlanCustom(false); setPlanDraft(null); }}
+                  onPlan={() => {
+                    setPlanFor(s); setPlanTpl(""); setPlanMsg(""); setPlanCustom(false); setPlanDraft(null);
+                    // Presets are personal to this counselor — fetch fresh each open.
+                    api<{ presets: { id: string; title: string; templateId: string; quarters: number; steps: number }[] }>("/api/roadmap-proposals?presets=1")
+                      .then((r) => setPresets(r.presets))
+                      .catch(() => setPresets([]));
+                  }}
                   onRetract={retractTask}
                   onReview={(round) => openReview(round, s)}
                 />
@@ -862,6 +995,28 @@ export function RosterView() {
               A structured quarter plan from the catalog — edit it to fit their road. It lands on their Roadmap as a proposal; nothing touches their roadmap until they accept.
             </DialogDescription>
           </DialogHeader>
+          {presets.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold flex items-center gap-1.5">
+                <Save size={11} className="text-accent" aria-hidden="true" /> Your presets · pick one to start
+              </div>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto grabbing-scroll pr-1">
+                {presets.map((p) => (
+                  <div key={p.id} className="preset-row group flex items-center gap-2 text-[12.5px] border hairline rounded-lg px-2.5 py-2 bg-secondary/25 hover:bg-primary/5 hover:border-primary/35 transition-colors">
+                    <Route size={12} className="text-accent shrink-0" aria-hidden="true" />
+                    <button onClick={() => loadPreset(p.id)} className="font-medium truncate flex-1 text-left hover:underline underline-offset-2" title="Load this preset into the editor">
+                      {p.title}
+                    </button>
+                    <span className="text-[10px] text-muted-foreground shrink-0 tabular-nums">{p.quarters}q · {p.steps} steps</span>
+                    <button onClick={() => deletePreset(p.id, p.title)} className="shrink-0 text-muted-foreground/50 hover:text-destructive transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100" title="Remove this preset" aria-label={`Remove preset ${p.title}`}>
+                      <TrashIcon size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2" role="radiogroup" aria-label="Plan templates">
             {PLAN_TEMPLATES.map((t) => {
               const steps = t.quarters.reduce((n, q) => n + q.items.length, 0);
@@ -894,6 +1049,13 @@ export function RosterView() {
                   {planDraft.quarters.reduce((n, q) => n + q.items.length, 0)} step{planDraft.quarters.reduce((n, q) => n + q.items.length, 0) === 1 ? "" : "s"} · your edits travel with the plan
                 </span>
               </button>
+              {planCustom && (
+                <Button size="sm" variant="outline" className="mt-1.5 h-7 text-[11.5px] text-primary border-primary/40 hover:bg-primary/10"
+                  onClick={savePreset} disabled={savingPreset || draftHasEmpty || !planDraft.title.trim()}
+                  title="Save this customized plan as your personal preset — reuse it for the next student">
+                  <Save size={12} className="mr-1" /> {savingPreset ? "Saving…" : "Save as preset"}
+                </Button>
+              )}
               {planCustom && (
                 <div className="mt-2.5 border hairline rounded-lg p-3 bg-secondary/25 space-y-3 max-h-[46vh] overflow-y-auto grabbing-scroll">
                   <div className="space-y-1.5">
@@ -1037,7 +1199,36 @@ export function RosterView() {
                       <button onClick={() => removeAnnotation(a)} className="inline-flex items-center gap-1 hover:text-destructive transition-colors" title="Remove this note">
                         <XIcon size={11} /> remove
                       </button>
+                      <span>·</span>
+                      <button onClick={() => setReplyingTo(replyingTo === a.id ? null : a.id)}
+                        className="inline-flex items-center gap-1 hover:text-primary transition-colors" title="Reply on this note" aria-expanded={replyingTo === a.id}>
+                        <MessageCircle size={11} /> {a.replies?.length ? `thread (${a.replies.length})` : "reply"}
+                      </button>
                     </div>
+                    {(a.replies?.length ?? 0) > 0 && (
+                      <div className="note-thread mt-2 space-y-1.5" aria-label="Replies">
+                        {a.replies!.map((rep) => (
+                          <div key={rep.id} className="note-reply rounded-md bg-secondary/40 px-2.5 py-1.5 text-[11.5px] leading-relaxed">
+                            <span className="font-semibold">{rep.author?.name ?? "Unknown"}</span>
+                            <span className="text-muted-foreground"> · {fmtDate(rep.createdAt, true)}</span>
+                            <p className="mt-0.5">{rep.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {replyingTo === a.id && (
+                      <div className="mt-2 space-y-1.5">
+                        <Textarea value={replyDraft[a.id] ?? ""} onChange={(e) => setReplyDraft((d) => ({ ...d, [a.id]: e.target.value }))}
+                          rows={2} maxLength={600} autoFocus aria-label="Reply body"
+                          placeholder="Answer this note — context, agreements, next steps." />
+                        <div className="flex justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => { setReplyingTo(null); setReplyDraft((d) => ({ ...d, [a.id]: "" })); }}>Cancel</Button>
+                          <Button size="sm" className="h-7 text-[11.5px]" onClick={() => saveReply(a)} disabled={!(replyDraft[a.id] ?? "").trim() || savingReply}>
+                            {savingReply ? "Sending…" : "Reply"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   // Vault creation is also a storage-allocation primitive: 20/hour/user.
-  const limited = limitOr429(req, `u:${user.id}:doc-create`, 20, 60 * 60_000);
+  const limited = await limitOr429(req, `u:${user.id}:doc-create`, 20, 60 * 60_000);
   if (limited) return limited;
   const parsed = await readBody(req, DOC_BODY_CAP);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });

@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse } from "@/lib/server-utils";
 import { readBody } from "@/lib/validate";
+import { computeCaseloadReadiness, type CaseloadReadinessRow } from "@/lib/caseload-readiness";
+import type { ReadinessUniversity } from "@/lib/readiness";
 
 export const runtime = "nodejs";
 
@@ -17,6 +19,23 @@ const DAY = 86400000;
 async function me(req: NextRequest) { return currentUserFromRequest(req); }
 
 const isCounselor = (role: string) => role === "counselor" || role === "admin";
+
+/** Adapter from a DB university row to the readiness engine's input shape. */
+function dbUniToReadiness(u: any, scholarshipCount: number): ReadinessUniversity {
+  const parse = <T>(raw: unknown, fb: T): T => {
+    if (Array.isArray(raw)) return raw as unknown as T;
+    try { const v = JSON.parse(String(raw || "")); return v ?? fb; } catch { return fb; }
+  };
+  return {
+    name: u.name, tuitionIntl: u.tuitionIntl, livingCost: u.livingCost,
+    avgGpa: u.avgGpa, avgSat: u.avgSat,
+    tests: parse<string[]>(u.tests, []), fields: parse<string[]>(u.fields, []),
+    languages: parse<string[]>(u.languages, []), source: u.source,
+    verifiedAt: u.verifiedAt ? new Date(u.verifiedAt).toISOString() : null,
+    changeLog: parse<{ date: string }[]>(u.changeLog, []),
+    scholarshipCount,
+  };
+}
 
 function gradeSummary(gradesRaw: string) {
   const g = parse<{ system?: string; value?: number; max?: number }>(gradesRaw, {});
@@ -36,7 +55,7 @@ export async function GET(req: NextRequest) {
   const links = await db.rosterLink.findMany({
     where: { counselorId: user.id },
     include: {
-      student: { select: { id: true, name: true, avatarHue: true, country: true, city: true, field: true, stage: true, targetLevel: true, grades: true, streakCount: true, lastActiveDay: true, visibility: true, verified: true } },
+      student: { select: { id: true, name: true, avatarHue: true, country: true, city: true, field: true, stage: true, targetLevel: true, grades: true, tests: true, budgetBand: true, streakCount: true, lastActiveDay: true, visibility: true, verified: true } },
       notes: { orderBy: { createdAt: "desc" } },
     },
     orderBy: { createdAt: "asc" },
@@ -77,6 +96,24 @@ export async function GET(req: NextRequest) {
       take: 300,
     }),
   ]);
+
+  // Caseload readiness needs the full Atlas row (tuition, tests, cohort
+  // averages, provenance) for every university the caseload touches.
+  const caseloadUniIds = [...new Set(apps.map((a) => a.universityId))];
+  const [caseloadUnis, caseloadScholarships] = await Promise.all([
+    db.university.findMany({ where: { id: { in: caseloadUniIds } } }),
+    db.scholarship.findMany({ where: { universityId: { in: caseloadUniIds } }, select: { universityId: true } }),
+  ]);
+  const schCount = new Map<string, number>();
+  for (const s of caseloadScholarships) schCount.set(s.universityId ?? "", (schCount.get(s.universityId ?? "") ?? 0) + 1);
+  const uniById = new Map<string, ReadinessUniversity>(caseloadUnis.map((u) => [u.id, dbUniToReadiness(u, schCount.get(u.id) ?? 0)]));
+  const readinessByStudent = computeCaseloadReadiness(
+    links.map((l) => l.student as any),
+    apps.map((a) => ({ id: a.id, userId: a.userId, program: a.program, degree: a.degree, status: a.status, deadline: a.deadline, universityId: a.universityId })),
+    docs,
+    tasks.map((t) => ({ userId: t.userId, applicationId: t.applicationId, done: t.done, due: t.due })),
+    uniById,
+  );
 
   const students = links.map((link) => {
     const s = link.student;
@@ -139,6 +176,10 @@ export async function GET(req: NextRequest) {
         field: s.field, stage: s.stage, level: s.targetLevel, verified: s.verified,
         grade: gradeSummary(s.grades), streak: s.streakCount, lastActiveDay: s.lastActiveDay,
       },
+      // One readiness computation on their next-dated application — same
+      // engine the student sees, no counselor-only spin, null when they have
+      // nothing dated (absence is not a score).
+      readiness: readinessByStudent.get(s.id) ?? null,
       stats: {
         apps: myApps.length,
         byStatus,
@@ -187,6 +228,27 @@ export async function GET(req: NextRequest) {
   const deadlinesSoon = students.filter((s) => s.nextDeadline && s.nextDeadline.days >= 0 && s.nextDeadline.days <= 14).length;
   const flagged = students.filter((s) => s.flag === "watch" || s.flag === "risk").length;
 
+  // Caseload readiness distribution — honest buckets, computed from the same
+  // engine. Students with nothing dated are counted as "undated", never as
+  // "at risk".
+  const readinessRows = students.map((s) => s.readiness).filter(Boolean) as CaseloadReadinessRow[];
+  const readinessDistribution = {
+    steady: readinessRows.filter((r) => r.status === "steady").length,
+    unknowns: readinessRows.filter((r) => r.status === "unknowns").length,
+    attention: readinessRows.filter((r) => r.status === "attention").length,
+    undated: students.length - readinessRows.length,
+    attentionList: students
+      .filter((s) => s.readiness?.status === "attention")
+      .slice(0, 4)
+      .map((s) => ({
+        name: s.student.name, studentId: s.student.id,
+        university: s.readiness!.university,
+        gaps: s.readiness!.counts.gap,
+        unknowns: s.readiness!.counts.unknown,
+        topAction: s.readiness!.topActions[0] ?? "",
+      })),
+  };
+
   // ——— Desk insights: honest reflection on YOUR OWN marking history ———
   // Passages you pinned more than once (exact normalized quote), and the docs
   // that collect the most notes. Pattern-spotting, not a score.
@@ -220,6 +282,7 @@ export async function GET(req: NextRequest) {
     students,
     suggestable,
     insights,
+    readinessDistribution,
     summary: {
       students: students.length,
       appsInFlight: students.reduce((n, s) => n + s.stats.apps - s.stats.submitted, 0),

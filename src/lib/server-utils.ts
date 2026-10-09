@@ -65,6 +65,7 @@ export function serializeUniversity(u: any) {
     fields: parse<string[]>(u.fields, []),
     deadlines: parse<{ intake: string; date: string; note: string }[]>(u.deadlines, []),
     tests: parse<string[]>(u.tests, []),
+    changeLog: parse<{ date: string; summary: string; fields: string[] }[]>(u.changeLog, []),
   };
 }
 

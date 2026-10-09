@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   // Brute-force resistance: 15 auth attempts / 5 min / IP across all actions.
-  const limited = limitOr429(req, `ip:${clientIp(req)}:auth`, 15, 5 * 60_000);
+  const limited = await limitOr429(req, `ip:${clientIp(req)}:auth`, 15, 5 * 60_000);
   if (limited) return limited;
 
   const parsed = await readBody(req, 8_000);
@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Response.json({ error: "A valid email is required" }, { status: 400 });
 
   if (action === "signup") {
-    const limitedSignup = limitOr429(req, `ip:${clientIp(req)}:signup`, 5, 60 * 60_000);
+    const limitedSignup = await limitOr429(req, `ip:${clientIp(req)}:signup`, 5, 60 * 60_000);
     if (limitedSignup) return limitedSignup;
     if (name.length < 2) return Response.json({ error: "Please tell us your name" }, { status: 400 });
     if (email.endsWith(DEMO_DOMAIN)) return Response.json({ error: "That address is reserved for UniPath demo accounts." }, { status: 400 });
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
 
   if (action === "login") {
     // Per-account throttle so one mailbox can't be hammered either.
-    const limitedLogin = limitOr429(req, `login:${email}`, 8, 5 * 60_000);
+    const limitedLogin = await limitOr429(req, `login:${email}`, 8, 5 * 60_000);
     if (limitedLogin) return limitedLogin;
     const user = await db.user.findUnique({ where: { email } });
     // Generic failure copy for both "no account" and "wrong password" so the

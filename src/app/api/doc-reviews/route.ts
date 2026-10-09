@@ -37,6 +37,12 @@ const serialize = (r: any, withText: boolean) => ({
     ? r.annotations.map((a: any) => ({
         id: a.id, quote: a.quote, body: a.body, resolved: a.resolved, createdAt: a.createdAt,
         author: a.author ? { id: a.author.id, name: a.author.name, avatarHue: a.author.avatarHue } : undefined,
+        replies: a.replies
+          ? a.replies.map((rep: any) => ({
+              id: rep.id, body: rep.body, createdAt: rep.createdAt,
+              author: rep.author ? { id: rep.author.id, name: rep.author.name, avatarHue: rep.author.avatarHue } : undefined,
+            }))
+          : [],
       }))
     : undefined,
   reviewedAt: r.reviewedAt,
@@ -52,7 +58,10 @@ const findAnchor = (text: string, quote: string): number => {
 
 const ANNOTATION_INCLUDE = {
   annotations: {
-    include: { author: { select: { id: true, name: true, avatarHue: true } } },
+    include: {
+      author: { select: { id: true, name: true, avatarHue: true } },
+      replies: { include: { author: { select: { id: true, name: true, avatarHue: true } } }, orderBy: { createdAt: "asc" as const } },
+    },
     orderBy: { createdAt: "asc" as const },
   },
 };
@@ -213,6 +222,36 @@ export async function PUT(req: NextRequest) {
     const resolved = b.action === "resolve-annotation";
     await db.docAnnotation.update({ where: { id: ann.id }, data: { resolved } });
     return Response.json({ ok: true, resolved });
+  }
+
+  // Reply on a margin note — both directions. The student answers their
+  // counselor's note ("done — moved it up"), the counselor can continue the
+  // thread. Only the round's two parties can speak; everyone else 403s.
+  if (b.action === "reply-annotation") {
+    const text = String(b.body ?? "").trim().slice(0, 600);
+    if (!text) return Response.json({ error: "Write a reply first." }, { status: 400 });
+    const ann = await db.docAnnotation.findUnique({
+      where: { id: String(b.annotationId ?? "") },
+      include: { round: { select: { studentId: true, counselorId: true, doc: { select: { name: true } } } } },
+    });
+    if (!ann) return Response.json({ error: "Annotation not found" }, { status: 404 });
+    if (user.id !== ann.round.counselorId && user.id !== ann.round.studentId) {
+      return Response.json({ error: "Only the student and their counselor can reply to these notes" }, { status: 403 });
+    }
+    const reply = await db.docNoteReply.create({
+      data: { annotationId: ann.id, authorId: user.id, body: text },
+      include: { author: { select: { id: true, name: true, avatarHue: true } } },
+    });
+    const toId = user.id === ann.round.counselorId ? ann.round.studentId : ann.round.counselorId;
+    await db.notification.create({
+      data: {
+        userId: toId, kind: "review",
+        title: `${user.name} replied on “${ann.round.doc.name}”`,
+        body: text.slice(0, 140),
+        ref: user.id === ann.round.counselorId ? "documents" : "roster",
+      },
+    });
+    return Response.json({ reply: { id: reply.id, body: reply.body, createdAt: reply.createdAt, author: reply.author } }, { status: 201 });
   }
 
   // Add an annotation — the round's counselor only.
