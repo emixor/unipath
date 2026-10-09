@@ -127,3 +127,49 @@ See verdicts column in §3. Notable rejections: #24 (cohort stats — fabricatio
 - **Next stage:** requirement-change detection on provenance history (#11); readiness pre-shortlist surface (#8); per-university vault checklists (#19); counselor plan presets (#5).
 - **Ambitious:** knowledge-graph readiness (#22) once program-level data deepens; offline-first vault sync (#21); data-quality dashboard for instance operators prioritizing stale universities.
 - **Deliberately NOT building:** admission prediction of any kind; anything requiring external paid services; features that fabricate certainty the data can't support.
+
+---
+
+# Round 17 — closing the provenance loop, pre-shortlist fit, counselor portability
+
+*Written after the external offline review (NO-GO on the `7c46719` snapshot) and the round-16/17 remediation. Every "implemented" claim below was verified in the browser and in the database, and the deterministic logic is unit-tested (47/47).*
+
+## 1. Where the product stands after external scrutiny
+
+The external review validated the strategy while blocking the release on operations: the readiness engine (Direction B) and the provenance layer (Direction A's foundation) survived source-level scrutiny; what failed was everything around the app — destructive defaults, missing migrations, unverifiable runtime gates. This round therefore treated **reliability as the product**: a student-facing trust product that can't be safely deployed, upgraded, or restored is not trustworthy regardless of its feature set. All eight external findings were closed or explicitly bounded, and every previously blocked runtime gate was executed for real (production build, restore drill incl. vault-key round-trip, browser E2E, migration chain).
+
+## 2. Features implemented this round (complete vertical slices)
+
+### F-A — Eligibility explorer (roadmap idea #8 — promoted from "deferred UI extension")
+- **Why now:** readiness answered "where do I stand" only *after* shortlisting. The weekly-return moment starts earlier: "is this even worth shortlisting for someone like me?"
+- **What:** every university page now carries a deterministic pre-shortlist check — the same engine, a new `explorer` mode: on-file intake deadlines surfaced as facts (never tasks), tracker-specific checks (vault docs, task momentum, tracked-deadline runway) honestly absent, verdict explicitly "a pre-shortlist check, not a prediction".
+- **Files:** `src/lib/readiness.ts` (mode + deadline facts + verdict), `src/app/api/readiness/route.ts` (`?universityId=`), `src/components/views/university-detail.tsx` (card + dialog in the readiness grammar).
+- **Verification:** live as Amara on MIT (correct statuses: deadline *on file*, GPA *note*, tests *gap*); 6 new engine tests guarding the honesty contract (no tracked-application language, no admission prediction, notes-not-gaps for past deadlines).
+
+### F-B — Community data re-verification (closes the §9 "open product decision" from round 14)
+- **Why now:** provenance shipped with a one-way clock — `verifiedAt` was seed-set and nothing could refresh it. The Atlas needed a human honesty chain: report → review → recorded update.
+- **What:** students flag stale facts from every university page (field allowlist, 20–600-char rule, one open flag per (user, uni, field), 5/hour); the counselor desk gains a verification queue; **Confirm** appends the university's changeLog and refreshes `verifiedAt` in one transaction and notifies the reporter; Dismiss notifies without touching data. Nothing auto-edits facts — the provenance refresh is always a human decision, now recorded as one.
+- **Files:** `prisma/schema.prisma` (+`DataFlag`, PRISMA_REV 14), `prisma/migrations/1_add_data_flags/`, `src/app/api/verification/route.ts`, `src/components/views/university-detail.tsx`, `src/components/views/roster.tsx`.
+- **Verification:** end-to-end in browser + DB — flag 201, duplicate 409, unauth 401, student-queue 403, limiter 429 at the 6th call; counselor confirm → `verifiedAt` refreshed to now, changeLog entry `{"date","summary","fields":["deadline"]}`, flag `resolved`, reporter notification row created.
+
+### F-C — Caseload digest export (roadmap idea #10, rebuilt without the email dependency)
+- **Why:** the original digest idea was rejected for needing an email provider. A **download** needs nothing external: counselors get a portable Markdown briefing per student (profile, applications + deadlines, open tasks, vault coverage, open data flags on their universities) with an explicit "status, not content" privacy line — no essays, no notes, ever.
+- **Files:** `src/app/api/roster/route.ts` (`?digest=`), `src/components/views/roster.tsx` (Digest button).
+- **Verification:** live markdown output with real caseload data; non-caseload student → 404; student caller → 403.
+
+### Reliability floor (the round's structural feature)
+Migration baseline + incremental migration with fresh/drifted-db proofs; backup/restore drill proving vault-key round-trip on the production bundle; Docker/compose stack so `docker compose up` is real; secret scanning in the toolchain; exit-code-honest dev wrapper; safe `db:push`.
+
+## 3. Updated portfolio notes
+
+- **#8 (eligibility explorer):** ✅ implemented (F-A) — was P1-deferred.
+- **#10 (caseload digest):** ✅ implemented as export (F-C) — email variant stays rejected.
+- **Provenance loop (§9 round-14 open decision):** ✅ resolved by F-B — community reports + counselor review, human-in-the-loop.
+- **#24 (cohort stats):** remains **rejected** — fabrication risk unchanged.
+- **Next-stage candidates:** readiness recompute nudges on re-verification events (changeLog now grows from real human confirmations); per-university vault checklists (#19); data-quality dashboard ranking stale universities by caseload exposure.
+
+## 4. Risks & unresolved decisions
+
+- **Flag queue is counselor-only** — instances without an active counselor accumulate open flags; acceptable (flags never alter data automatically — that's the point), but a future "community reviewer" role could be layered on if volume demands it.
+- **Explorer mode reads the caller's own profile only** — deliberate: no public "will I get in" endpoint exists for scraping; every check is session-scoped.
+- **Docker smoke test** — config verified piecewise; daemon-level run remains the single open verification item (see audit §9.2).
