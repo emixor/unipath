@@ -444,7 +444,10 @@ function TasksBoard({ tasks, apps, reload }: { tasks: Task[]; apps: Application[
   };
   const toggle = async (t: Task) => { await api("/api/tasks", { method: "PATCH", body: { id: t.id, done: !t.done } }); reload(); };
   const toggleSub = async (t: Task, i: number) => {
-    const subtasks = t.subtasks.map((s, j) => (j === i ? { ...s, done: !s.done } : s));
+    // Defensive: the API now always sends an array, but a malformed payload
+    // must degrade to a no-op, never take the whole board down.
+    const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+    const subtasks = subs.map((s, j) => (j === i ? { ...s, done: !s.done } : s));
     await api("/api/tasks", { method: "PATCH", body: { id: t.id, subtasks } }); reload();
   };
   const remove = async (id: string) => { await api("/api/tasks", { method: "DELETE", body: { id } }); reload(); };
@@ -484,7 +487,7 @@ function TasksBoard({ tasks, apps, reload }: { tasks: Task[]; apps: Application[
                   <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => remove(t.id)} title="Delete"><Trash2 size={13} /></Button>
                 </div>
               </div>
-              {t.subtasks.length > 0 && (
+              {Array.isArray(t.subtasks) && t.subtasks.length > 0 && (
                 <div className="ml-9 mt-1.5 space-y-1">
                   {t.subtasks.map((s, i) => (
                     <button key={i} onClick={() => toggleSub(t, i)} className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">

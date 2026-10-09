@@ -60,17 +60,43 @@ export function proxy(req: NextRequest) {
   const isApi = req.nextUrl.pathname.startsWith("/api/");
 
   if (isApi) {
-    const origin = req.headers.get("origin");
-    if (origin) {
-      let originHost = "";
-      try {
-        originHost = new URL(origin).host;
-      } catch {
-        return new NextResponse(JSON.stringify({ error: "Bad origin" }), { status: 403, headers: { "Content-Type": "application/json" } });
-      }
-      const host = req.headers.get("host");
-      if (host && originHost !== host) {
-        return new NextResponse(JSON.stringify({ error: "Cross-origin writes are not allowed." }), { status: 403, headers: { "Content-Type": "application/json" } });
+    // CSRF/origin gate — two layers:
+    //
+    // LAYER 1 (modern browsers): `Sec-Fetch-Site` is a forbidden header name —
+    // the browser always stamps it and JavaScript cannot set or override it.
+    // `same-origin` (our own pages) and `none` (direct navigation) pass;
+    // `cross-site` (the classic CSRF vector) is rejected outright. This works
+    // even when a hosting gateway rewrites Host, because it never depends on
+    // knowing the public origin.
+    //
+    // LAYER 2 (clients without Fetch Metadata — curl, old browsers): legacy
+    // Origin↔Host comparison. Self-hosted `docker compose up` and plain
+    // reverse proxies preserve Host, so this stays airtight there.
+    //
+    // Found on the first public deployment: the platform's gateway rewrites
+    // Host AND x-forwarded-host to an internal address, so layer 2 403'd every
+    // browser write on the public URL (login included) while remaining green
+    // on localhost. Layer 1 restores the public deployments; layer 2 still
+    // guards self-hosters behind any browser that lacks Fetch Metadata.
+    //
+    // Non-browser clients send no Origin and no Fetch Metadata → pass.
+    const fetchSite = req.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+      return new NextResponse(JSON.stringify({ error: "Cross-origin writes are not allowed." }), { status: 403, headers: { "Content-Type": "application/json" } });
+    }
+    if (!fetchSite) {
+      const origin = req.headers.get("origin");
+      if (origin) {
+        let originHost = "";
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          return new NextResponse(JSON.stringify({ error: "Bad origin" }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
+        const host = req.headers.get("host");
+        if (host && originHost !== host) {
+          return new NextResponse(JSON.stringify({ error: "Cross-origin writes are not allowed." }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
       }
     }
     const length = Number(req.headers.get("content-length") ?? "0");

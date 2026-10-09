@@ -158,3 +158,24 @@ Confidence scale: Confirmed (reproduced) > Highly likely > Likely > Suspected.
 3. **Caddy `XTransformPort`** — intentional internal-port proxy in the sandbox gateway; operators should restrict it at the network edge.
 4. **Signup 409 specificity** — standard trade-off, disclosed.
 5. **axe/Lighthouse deep pass** — pending on real hardware (spot checks pass).
+
+## SEC-19 — CSRF gate defeated by deployment-gateway host rewriting — CLOSED (R16)
+- **Severity:** P0 (all browser writes dead on the public deployments: login, posts, tasks, check-ins, socket-auth) · **Confidence:** Verified by probes on both public URLs
+- **Cause:** the hosting gateway rewrites `Host`/`x-forwarded-host` to an internal `*.fcapp.run` address, so the Origin↔Host comparison 403'd every same-origin request carrying an Origin header.
+- **Fix:** layered gate (see PATCH-25). Layer 1: `Sec-Fetch-Site` (forbidden header, JS-proof): `same-origin`/`none` pass, `cross-site` rejected. Layer 2: legacy Origin↔Host kept for clients without Fetch Metadata (self-hosters).
+- **Verified:** 4-scenario probe matrix (200/403/200/403 as designed); public-mirror login + writes + relay all work; cross-site POST still rejected.
+- **Status:** FIXED
+
+## SEC-20 — Strict production CSP silently blocked all scripts under static prerendering — CLOSED (R16)
+- **Severity:** P0 (app never hydrated on the production build — boot splash forever, zero console errors) · **Confidence:** Verified on the deployed production build + locally under `UNIPATH_STRICT_CSP=1`
+- **Cause:** statically prerendered pages bake script tags without per-request nonces; the strict policy then blocks them. Dev-mode verification could not reproduce it (Turbopack always renders dynamically).
+- **Fix:** `force-dynamic` in the root layout — nonce stamping requires dynamic rendering (documented Next.js behavior); personalized app loses nothing.
+- **Verified:** nonced bootstrap scripts + full boot under the exact production policy; redeploy required to reach the public production URL.
+- **Status:** FIXED (deploy pending)
+
+## Accepted risks / documented residuals (updated R16)
+1. **Production build redeploy** — required to deliver SEC-20/PATCH-23 to the public production URL (mirror already serves the fixed code).
+2. **Chat relay presence/typing remains in-memory** — unchanged (R15 note).
+3. **Caddy `XTransformPort`** — unchanged (R15 note).
+4. **Signup 409 specificity** — unchanged (R15 note).
+5. **axe/Lighthouse deep pass** — pending on real hardware (spot checks pass; manual keyboard + 375px + dark-mode sweeps re-verified this round).

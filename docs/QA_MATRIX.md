@@ -112,3 +112,23 @@ Every security fix carries a reproducible probe (commands inline in `SECURITY_FI
 | R15-22 | Console errors | in-page error listener, full walk | 0 errors |
 | R15-23 | lint / tsc / tests / reseed | bun run lint; tsc --noEmit; bun test; seed | all clean; 27/27; seed idempotent |
 | R15-24 | Production build | **SKIPPED — sandbox limitation (unchanged)** | operator step; strict-CSP flag provided |
+
+## Round 16 — deployed-URL testing (production build + public mirror)
+
+| ID | Check | Result |
+|----|-------|--------|
+| R16-01 | Production URL A: HTTP 200, strict nonce-CSP + all security headers served | PASS (headers) |
+| R16-02 | Production URL A: app hydration | **FAIL → SEC-20** (scripts non-`nonce`d under strict CSP; boot splash forever, 0 console errors) — fixed via force-dynamic, redeploy pending |
+| R16-03 | Mirror B: landing, demo login, full 21-view walk with error listener | **FAIL → SEC-19** (login 403) → FIXED; walk now 0 JS errors |
+| R16-04 | Mirror B: Tasks tab | **FAIL → PATCH-24** (`t.subtasks.map` crash for every user with tasks) — fixed at API + client; re-verified (3 readiness tasks render, zero errors) |
+| R16-05 | CSRF gate 4-scenario probe matrix (same-origin/cross-site/no-metadata/legacy-mismatch) | 200 / 403 / 200 / 403 as designed |
+| R16-06 | Readiness dialog → Turn into tasks; dedupe on 2nd run ("Added 3" stays) | PASS |
+| R16-07 | Subtask toggle round-trip (PATCH → GET → persisted as array) | PASS |
+| R16-08 | Command Center Calendar + Timeline tabs render | PASS |
+| R16-09 | Profile audit runs (LLM, 100/100 + narrative) | PASS |
+| R16-10 | Essay coach rubric run (scores + line-level feedback, refuses rewrite) | PASS |
+| R16-11 | Messages: relay "live — connected" on localhost AND public mirror; DM send renders + persists across both access paths | PASS |
+| R16-12 | Scholarship compare: 3 picked, dialog honest fit rows | PASS |
+| R16-13 | Wellbeing check-in update saves; partner-radar toast; dark Ember theme applies (#15151A) | PASS |
+| R16-14 | 375px sweep ×7 key views: scrollWidth exactly 375 | PASS |
+| R16-15 | Gates: ESLint clean, tsc strict clean, 27/27 tests | PASS |

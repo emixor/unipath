@@ -54,3 +54,26 @@ Required before: open public exposure of a production domain (blockers below are
 - Caddy `XTransformPort` is an intentional internal-port proxy for the sandbox; restrict at the network edge in production.
 - Signup 409 specificity (email enumeration trade-off, disclosed).
 - Community re-verification of Atlas data is a roadmap product decision; `changeLog` entries are currently seed-driven.
+
+---
+
+# Round 16 update — first real deployment tested (2026-10-09)
+
+The app was deployed to public URLs (production build + a dev-mode mirror) and re-tested end-to-end with agent-browser. **Two P0s were found that localhost testing could never surface, and both are fixed:**
+
+1. **Static prerendering + strict nonce-CSP = app never hydrates.** The production build baked script tags without per-request nonces; the strict policy blocked every script (boot splash forever, zero console errors). Fix: `force-dynamic` in the root layout (PATCH-23 / SEC-20). **Verified locally under the exact production policy; requires redeploy to reach the public production URL.**
+2. **The CSRF gate 403'd every browser write behind the deployment gateway** (login, posts, tasks, socket-auth) because the gateway rewrites `Host`. Fix: layered gate using the browser-stamped, JS-proof `Sec-Fetch-Site`, with the legacy Origin↔Host check retained for self-hosters (PATCH-25 / SEC-19). **Verified on the live mirror: login, 21-view walk, DM send, like, relay "live — connected".**
+3. **Bonus catch (P1, latent):** the Tasks tab crashed for every user with tasks (`subtasks` reached the client as a JSON string). Fixed at the API + defensive client guards (PATCH-24). QA-escape documented in QA_MATRIX.
+
+## Operator notes — additions
+
+- **Reverse proxies MUST NOT rewrite `Host` without also setting a correct `X-Forwarded-Host`;** if both are rewritten to an internal address, the legacy CSRF fallback (clients without Fetch Metadata) cannot run — modern browsers remain fully protected by the `Sec-Fetch-Site` layer.
+- **Dynamic rendering is now required** (root layout `force-dynamic`): the nonce pipeline cannot stamp statically prerendered output. Do not reintroduce `revalidate`/static exports.
+- Deployment-gateway header behavior was verified empirically: browser-visible origin vs. forwarded host mismatch is the deployment default, not an operator error.
+
+## Blockers for public production (updated)
+
+1. ~~Production build smoke test~~ → **partially closed:** the production build ran on real infra (public URL) — and found SEC-20; fix is in-tree, redeploy pending.
+2. Restore drill (SQLite + vault.key) on deploy-capable hardware.
+3. Accessibility deep pass (axe) + real-device performance metrics.
+4. Structured logging / basic observability.
