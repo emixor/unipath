@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse } from "@/lib/server-utils";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 import { computeCaseloadReadiness, type CaseloadReadinessRow } from "@/lib/caseload-readiness";
 import type { ReadinessUniversity } from "@/lib/readiness";
 
@@ -51,6 +51,20 @@ export async function GET(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   if (!isCounselor(user.role)) return Response.json({ error: "Counselor desk is for counselor or admin roles" }, { status: 403 });
+
+  // ——— Moderation queue (UX-001): abuse reports filed by students ———
+  // Visible to counselor/admin only; the reported user never sees reports.
+  if (req.nextUrl.searchParams.get("reports") === "1") {
+    const reports = await db.report.findMany({
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      take: 100,
+      include: {
+        reporter: { select: { id: true, name: true } },
+        reported: { select: { id: true, name: true } },
+      },
+    });
+    return Response.json({ reports });
+  }
 
   // ——— Per-student digest export (counselor work product) ———
   // GET /api/roster?digest=<studentId> → a portable Markdown briefing built
@@ -430,6 +444,16 @@ export async function POST(req: NextRequest) {
     if (!link) link = await db.rosterLink.create({ data: { counselorId: user.id, studentId: b.studentId } });
     const updated = await db.rosterLink.update({ where: { id: link.id }, data: { flag: b.flag } });
     return Response.json({ link: { id: updated.id, flag: updated.flag } });
+  }
+
+  // UX-001 moderation: resolve/dismiss an abuse report. Status-only mutation.
+  if (b.action === "resolve-report") {
+    const reportId = requiredId(b.reportId);
+    if (!reportId) return Response.json({ error: "Missing report id" }, { status: 400 });
+    if (!["resolved", "dismissed"].includes(b.status)) return Response.json({ error: "Status must be resolved | dismissed" }, { status: 400 });
+    const updated = await db.report.update({ where: { id: reportId }, data: { status: b.status } }).catch(() => null);
+    if (!updated) return Response.json({ error: "Report not found" }, { status: 404 });
+    return Response.json({ ok: true, report: { id: updated.id, status: updated.status } });
   }
 
   return Response.json({ error: "Unknown action — use link | note | flag" }, { status: 400 });

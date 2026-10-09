@@ -410,3 +410,22 @@ Stage Summary:
 - Key decisions: keep fail-open limiter but make it alertable; implement Docker rather than un-promise it (master-spec non-negotiable) while honestly marking the daemon smoke as residual; migrate-by-default with db:push kept for dev (non-destructive); digest as download (no email dependency); re-verification is human-in-the-loop by design — provenance refresh is a counselor's recorded decision.
 - Known notes: PRISMA_REV=14; 1_add_data_flags marked applied on the live db (db:push drift baselined); historical git objects still contain the demo snapshot — owner action documented if any remote copy exists; production URL A still needs a redeploy to carry R16/R17 fixes.
 - Next-phase priorities: Docker host smoke; axe/Lighthouse pass; readiness-recompute nudges on re-verification events; per-university vault checklists; data-quality dashboard for operators.
+
+---
+Task ID: 18
+Agent: Z.ai Code (main)
+Task: Execute the external review-agent mission (coding-agent-prompt.md): verify + fix all audit findings (SEC-001..005, OPS-001, UX-001, FUNC-001/002, DATA-001, TRUST-001) against the REAL tree, then port Features A–E, perf/SEO, regression tests, docs.
+
+Work Log (in progress):
+- Extracted ReviewWorkspace.zip (audit artifacts, test_authz_regression.py, trust_engine.py + portfolio_planner.py reference implementations + 51 tests, black-box probes, shipped JS).
+- SEC-001 (P0) VERIFIED LIVE in current tree: profile/route.ts field list contained "role"; exploit reproduced (student → counselor → roster 403→200 in 2 requests). FIXED: full rewrite — string/enum/JSON field allowlists with per-field validation + caps, protected-field rejection logging (role/verified/email/id/passwordHash/streakCount/moodSharing/homeCurrency). Re-verified: escalation 400, roster 403, legit updates 200, invalid enum 400.
+- SEC-003 (P2) VERIFIED LIVE: 6 mutating branches (tasks/applications/portfolio/recommenders × PATCH/DELETE) → 500 empty body on {}. FIXED: shared requiredId() guard in lib/validate.ts, all branches 400. Re-verified.
+- SEC-004 (P3): HSTS added to next.config.ts securityHeaders. Verified header present.
+- SEC-002 (P2): NOT present in current tree (proxy emits no CORS headers at all) — regression test to be added.
+- OPS-001 (P3): logout moved BEFORE the auth limiter (200 even with hot IP limiter). Verified after 16 bad logins.
+- SEC-005 (P2): implemented full auth lifecycle — AuthToken model (hash-stored, single-use, 30min reset / 24h verify TTLs; migration 2_add_auth_tokens; PRISMA_REV 15→16), lib/email.ts (UNIPATH_EMAIL_URL webhook adapter + log fallback + local breached-password screen), auth actions request-reset/reset/verify-email/change-password (recovery BEFORE the brute-force limiter with dedicated caps — a flooded IP must not lock recovery), /reset landing page (token + verify modes). E2E verified: generic no-enumeration response, reset revokes ALL sessions, login with new pw, token reuse rejected, weak pw rejected with reasons.
+- TRUST-001 (P2): verified NO domain-string verified grants exist anywhere; badge granted ONLY via confirmed mailbox (verified E2E: signup→none, verify→student-email, persisted, single-use).
+- FUNC-001 (P3): compare.tsx slug-first (was ?id= → guaranteed 404 per school). Detail view confirmed CUID-based (correct).
+- FUNC-002 (P3): real CSV branch in export (Content-Type/Disposition, quoting) + honest relabel pending in settings UI.
+- UX-001 (P3): UserBlock + Report models (migration 3_user_safety), messages block/unblock/report actions (rate-limited 5/hr, never throttled by DM limiter), bidirectional block gate on send + conversation GET, blocked pairs excluded from conversation list, moderation queue on roster ?reports=1 + resolve-report action (counselor/admin only).
+- Probe hygiene: all throwaway accounts deleted via DELETE /api/account (cascade confirmed).

@@ -44,6 +44,12 @@ model User {
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
   sessions         Session[]
+  authTokens       AuthToken[]
+  blocksIssued     UserBlock[] @relation("blocker")
+  blocksReceived   UserBlock[] @relation("blocked")
+  reportsFiled     Report[]    @relation("reporter")
+  reportsReceived  Report[]    @relation("reported")
+  savedPlans       SavedPlan[]
   applications     Application[]
   tasks            Task[]
   docs             VaultDoc[]
@@ -91,6 +97,62 @@ model Session {
   device    String   @default("")
   createdAt DateTime @default(now())
   expiresAt DateTime
+}
+
+/// Single-use, expiring auth tokens (SEC-005): password resets and email
+/// verification. Only the SHA-256 hash of the token is stored — a database
+/// read can never mint a working link. `kind`: reset | verify.
+model AuthToken {
+  id        String    @id @default(cuid())
+  kind      String
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+/// UX-001: user-level blocking. One row per direction; either direction blocks
+/// messaging between the pair and hides them from each other's community view.
+model UserBlock {
+  id        String   @id @default(cuid())
+  blockerId String
+  blocker   User     @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+}
+
+/// UX-001: abuse reports on users/messages. Stored for counselor+admin
+/// moderation (roster ?reports=1); never shown to the reported user.
+model Report {
+  id          String   @id @default(cuid())
+  reporterId  String
+  reporter    User     @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedId  String
+  reported    User     @relation("reported", fields: [reportedId], references: [id], onDelete: Cascade)
+  reason      String
+  context     String   @default("") // e.g. "dm" — where the abuse happened
+  status      String   @default("open") // open | resolved | dismissed
+  createdAt   DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+/// Feature B: a student's accepted portfolio plan (the planner's explainable
+/// output, persisted verbatim so it can be revisited/shared with a counselor).
+model SavedPlan {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  payload   String // JSON — the full explainable plan as accepted
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model University {

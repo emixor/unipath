@@ -151,10 +151,26 @@ async function main() {
   await db.session.deleteMany(); await db.user.deleteMany();
 
   const now0 = Date.now();
-  const roll = (iso: string) => {
-    let d = new Date(iso);
-    while (d.getTime() < now0) d.setFullYear(d.getFullYear() + 1);
-    return d.toISOString().slice(0, 10);
+  // DATA-001 root-cause fix: rolling a deadline forward MUST relabel its intake
+  // year. The old roll() moved a 2026-01-01 "Fall 2026" deadline to 2027-01-01
+  // while keeping the "Fall 2026" label — the exact systematic intake/deadline
+  // conflict the external audit found across 64 live records (a 2027-dated
+  // autumn deadline is the Fall 2027 cycle). Corrections are recorded in the
+  // per-university changeLog — never silently rewritten.
+  const rollDeadline = (d: { intake: string; date: string; note: string }) => {
+    let date = new Date(d.date);
+    let yearsRolled = 0;
+    while (date.getTime() < now0) {
+      date.setFullYear(date.getFullYear() + 1);
+      yearsRolled++;
+    }
+    let intake = d.intake;
+    const intakeYear = parseInt((d.intake.split(" ").pop() ?? ""), 10);
+    if (yearsRolled > 0 && Number.isFinite(intakeYear)) {
+      intake = d.intake.replace(String(intakeYear), String(intakeYear + yearsRolled));
+    }
+    const iso = date.toISOString().slice(0, 10);
+    return { deadline: { intake, date: iso, note: d.note }, original: d, yearsRolled };
   };
 
   // Data-provenance: deterministic per-slug verification dates. Most profiles
@@ -195,15 +211,27 @@ async function main() {
   };
 
   for (const [idx, u] of UNIVERSITIES.entries()) {
+    const rolledDeadlines = u.deadlines.map(rollDeadline);
+    // DATA-001: transparent corrections — every rolled intake label gets a
+    // changeLog entry so the audit trail shows what changed and why.
+    const corrections = rolledDeadlines
+      .filter((r) => r.yearsRolled > 0)
+      .map((r, i) => ({
+        date: daysAgoIso(i).slice(0, 10),
+        summary: `Intake label corrected at data review: deadline ${r.deadline.date} belongs to the ${r.deadline.intake} cycle (was labelled '${r.original.intake}').`,
+        fields: ["deadlines"],
+      }));
+    const baseLog = changeLogFor(u.slug, idx);
+    const changeLog = [...baseLog, ...corrections];
     await db.university.create({ data: {
       slug: u.slug, name: u.name, country: u.country, countryCode: u.cc, city: u.city, region: u.region,
       website: u.web, description: u.desc, founded: u.founded, size: u.size, acceptanceRate: u.acc,
       tuitionIntl: u.tIntl, tuitionLocal: u.tLocal, livingCost: u.living, currency: "USD",
       languages: JSON.stringify(u.langs), fields: JSON.stringify(u.fields),
-      deadlines: JSON.stringify(u.deadlines.map((d) => ({ ...d, date: roll(d.date) }))), tests: JSON.stringify(u.tests), visaNotes: u.visa,
+      deadlines: JSON.stringify(rolledDeadlines.map((r) => r.deadline)), tests: JSON.stringify(u.tests), visaNotes: u.visa,
       lat: u.lat, lng: u.lng, ranking: u.rank, avgGpa: u.gpa, avgSat: u.sat ?? 0,
       verifiedAt: verifiedAtFor(u.slug, idx),
-      changeLog: JSON.stringify(changeLogFor(u.slug, idx)),
+      changeLog: JSON.stringify(changeLog),
     }});
   }
   console.log(`  universities: ${UNIVERSITIES.length}`);

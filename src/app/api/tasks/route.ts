@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 import { parseSubtasks, stringifySubtasks } from "@/lib/task-serialize";
 
 export const runtime = "nodejs";
@@ -43,7 +43,9 @@ export async function PATCH(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.task.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing task id" }, { status: 400 });
+  const existing = await db.task.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   const data: any = {};
   if (b.title !== undefined) data.title = b.title;
@@ -53,7 +55,7 @@ export async function PATCH(req: NextRequest) {
   if (b.due !== undefined) data.due = b.due ? new Date(b.due) : null;
   if (b.estimateMins !== undefined) data.estimateMins = Number(b.estimateMins);
   if (b.applicationId !== undefined) data.applicationId = b.applicationId || null;
-  const task = await db.task.update({ where: { id: b.id }, data });
+  const task = await db.task.update({ where: { id }, data });
   if (b.done) {
     const due = task.due ? task.due.getTime() : Date.now();
     const weekAgo = Date.now() - 7 * 86400000;
@@ -73,8 +75,10 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.task.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing task id" }, { status: 400 });
+  const existing = await db.task.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
-  await db.task.delete({ where: { id: b.id } });
+  await db.task.delete({ where: { id } });
   return Response.json({ ok: true });
 }

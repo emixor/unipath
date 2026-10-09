@@ -31,6 +31,20 @@ export function boundedString(value: unknown, max: number): string {
   return String(value ?? "").slice(0, max);
 }
 
+/**
+ * Extract a well-formed resource id from a mutation body (SEC-003 fix).
+ *
+ * Handlers previously passed `body.id` straight into Prisma `findUnique`,
+ * which throws on `undefined` and surfaced as an empty-bodied HTTP 500.
+ * Every mutating branch now guards with this and answers 400 — consistent
+ * JSON errors instead of unhandled exceptions.
+ */
+export function requiredId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  return v.length > 0 && v.length <= 64 ? v : null;
+}
+
 export function boundedTrim(value: unknown, max: number): string {
   return String(value ?? "").trim().slice(0, max);
 }

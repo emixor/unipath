@@ -53,6 +53,26 @@ export async function GET(req: NextRequest) {
     return new Response(JSON.stringify(data, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="unipath-export-${new Date().toISOString().slice(0, 10)}.json"` } });
   }
 
+  // FUNC-002: a real CSV (spreadsheet-openable), not another HTML page.
+  if (format === "csv") {
+    const cell = (v: unknown) => `"${String(v ?? "").replaceAll("\"", "\"\"").replaceAll("\n", " ")}"`;
+    const lines: string[] = [];
+    lines.push("section,what,detail,status,date");
+    for (const a of applications) {
+      lines.push(["application", `${a.university?.name ?? ""} — ${a.program}`, a.university?.country ?? "", a.status, a.deadline ? a.deadline.toISOString().slice(0, 10) : ""].map(cell).join(","));
+    }
+    for (const t of tasks) {
+      lines.push(["task", t.title, t.detail ?? "", t.done ? "done" : "open", t.due ? t.due.toISOString().slice(0, 10) : ""].map(cell).join(","));
+    }
+    for (const p of portfolio) {
+      lines.push(["portfolio", p.title, p.org, p.kind, p.period ?? ""].map(cell).join(","));
+    }
+    for (const b of badges) {
+      lines.push(["badge", b.code, "", "earned", b.earnedAt.toISOString().slice(0, 10)].map(cell).join(","));
+    }
+    return new Response("\uFEFF" + lines.join("\n"), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="unipath-export-${new Date().toISOString().slice(0, 10)}.csv"` } });
+  }
+
   // printable HTML — every user-controlled value escaped
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>UniPath — ${esc(me.name)}</title>
   <style>body{font-family:Georgia,serif;max-width:800px;margin:40px auto;color:#1C1B22;line-height:1.6}h1{font-size:2rem;border-bottom:2px solid #14524B;padding-bottom:8px}h2{color:#14524B;margin-top:2rem}table{width:100%;border-collapse:collapse;margin:8px 0}td,th{border:1px solid #ddd;padding:6px 10px;text-align:left;font-size:.9rem}.muted{color:#777}</style>

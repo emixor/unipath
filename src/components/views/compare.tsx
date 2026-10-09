@@ -42,10 +42,13 @@ export function CompareView() {
 
   useEffect(() => {
     const release = queueMicrotask(() => setLoading(true));
+    // FUNC-001 fix: compare ids are *slugs* (mit, tum, nus). The old order
+    // (?id= first, ?slug= fallback) fired a guaranteed 404 per school on every
+    // visit. Slug-first resolves directly; the id fallback stays for safety.
     Promise.all(
       (compareIds.length ? compareIds : ["mit", "tum", "nus"]).map((idOrSlug) =>
-        api<{ university: University }>(`/api/universities?id=${idOrSlug}`).catch(() =>
-          api<{ university: University }>(`/api/universities?slug=${idOrSlug}`)
+        api<{ university: University }>(`/api/universities?slug=${idOrSlug}`).catch(() =>
+          api<{ university: University }>(`/api/universities?id=${idOrSlug}`)
         )
       )
     ).then((rs) => setUnis(rs.map((r) => r.university).filter(Boolean))).finally(() => setLoading(false));

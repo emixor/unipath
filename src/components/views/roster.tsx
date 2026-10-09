@@ -471,6 +471,92 @@ function VerificationQueue() {
   );
 }
 
+/** Community safety reports (UX-001) — students report/block each other; the
+ *  reported person never sees this queue. Counselor or admin resolves or
+ *  dismisses; both outcomes are recorded, and only "resolved" notifies anyone. */
+type AbuseReport = {
+  id: string;
+  reason: string;
+  context: string;
+  status: string;
+  createdAt: string;
+  reporter: { id: string; name: string };
+  reported: { id: string; name: string };
+};
+
+function ModerationQueue() {
+  const { toast } = useApp();
+  const [reports, setReports] = useState<AbuseReport[] | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = () => api<{ reports: AbuseReport[] }>("/api/roster?reports=1")
+    .then((r) => setReports(r.reports.filter((x) => x.status === "open")))
+    .catch(() => setReports([]));
+  useEffect(() => { load(); }, []);
+
+  const resolve = async (rep: AbuseReport, status: "resolved" | "dismissed") => {
+    setBusyId(rep.id);
+    try {
+      await api("/api/roster", { method: "POST", body: { action: "resolve-report", reportId: rep.id, status } });
+      setReports((cur) => (cur ?? []).filter((x) => x.id !== rep.id));
+      toast({
+        title: status === "resolved" ? "Report resolved" : "Report dismissed",
+        body: status === "resolved"
+          ? `Action recorded on the report about ${rep.reported.name}. ${rep.reporter.name} will be notified.`
+          : `No action needed — ${rep.reporter.name} is not notified either way.`,
+        variant: status === "resolved" ? "success" : "default",
+      });
+    } catch (e: any) {
+      toast({ title: "Could not update the report", body: e?.message ?? "Try again.", variant: "error" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (reports === null) {
+    return (
+      <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4" role="status" aria-label="Loading moderation queue">
+        <div className="h-4 w-52 bg-secondary/50 rounded animate-pulse-soft" />
+      </div>
+    );
+  }
+  if (reports.length === 0) return null;
+
+  return (
+    <div className="border border-destructive/30 rounded-xl bg-card px-5 py-4 mb-4">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <Flag size={14} className="text-destructive shrink-0" aria-hidden="true" />
+        <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Moderation queue · {reports.length} open report{reports.length === 1 ? "" : "s"}</span>
+        <span className="ml-auto text-[10.5px] text-muted-foreground hidden md:inline">the reported person never sees this queue</span>
+      </div>
+      <div className="space-y-3">
+        {reports.map((r) => (
+          <div key={r.id} className="border hairline rounded-lg px-4 py-3 bg-secondary/25">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <span className="text-[13px] font-semibold">{r.reporter.name}</span>
+              <span className="text-[11px] text-muted-foreground">reported</span>
+              <span className="text-[13px] font-semibold">{r.reported.name}</span>
+              <span className="text-[10.5px] uppercase tracking-wider text-muted-foreground border hairline rounded px-1.5 py-0.5">{r.context}</span>
+              <span className="ml-auto text-[11px] text-muted-foreground">{fmtDate(r.createdAt)}</span>
+            </div>
+            <p className="text-[12.5px] leading-relaxed text-foreground/85 break-words">“{r.reason}”</p>
+            <div className="flex flex-wrap items-center gap-2 mt-2.5">
+              <Button size="sm" className="h-11 text-[12px]" disabled={busyId === r.id} onClick={() => resolve(r, "resolved")}
+                aria-label={`Resolve report by ${r.reporter.name} about ${r.reported.name}`}>
+                <CircleCheck size={13} /> Resolve
+              </Button>
+              <Button size="sm" variant="ghost" className="h-11 text-[12px]" disabled={busyId === r.id} onClick={() => resolve(r, "dismissed")}
+                aria-label={`Dismiss report by ${r.reporter.name} about ${r.reported.name}`}>
+                <X size={13} /> Dismiss
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function RosterView() {
   const { toast, go, user } = useApp();
   const [data, setData] = useState<RosterData | null>(null);
@@ -902,6 +988,9 @@ export function RosterView() {
 
           {/* data verification queue — community reports awaiting counselor review */}
           <VerificationQueue />
+
+          {/* abuse reports — students keeping each other safe (counselor/admin) */}
+          <ModerationQueue />
 
           {/* desk insights — reflection on your own margin-note history */}
           {(data.insights.notes.total > 0) && (

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -36,14 +36,16 @@ export async function PATCH(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.recommender.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing recommender id" }, { status: 400 });
+  const existing = await db.recommender.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   const data: any = {};
   if (b.status) data.status = b.status;
   if (b.note !== undefined) data.note = b.note;
   if (b.due !== undefined) data.due = b.due ? new Date(b.due) : null;
   if (b.remind) data.lastReminderAt = new Date();
-  const rec = await db.recommender.update({ where: { id: b.id }, data });
+  const rec = await db.recommender.update({ where: { id }, data });
   if (b.remind) {
     // Honest note: in a self-hosted deployment this sends email via configured SMTP.
     // Here we log a tracked reminder so the user sees the nudge was recorded.
@@ -58,8 +60,10 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.recommender.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing recommender id" }, { status: 400 });
+  const existing = await db.recommender.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
-  await db.recommender.delete({ where: { id: b.id } });
+  await db.recommender.delete({ where: { id } });
   return Response.json({ ok: true });
 }

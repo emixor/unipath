@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -54,7 +54,9 @@ export async function PATCH(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.application.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing application id" }, { status: 400 });
+  const existing = await db.application.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   const data: any = {};
   if (b.status && STATUSES.includes(b.status)) data.status = b.status;
@@ -64,7 +66,7 @@ export async function PATCH(req: NextRequest) {
   if (b.priority !== undefined) data.priority = Number(b.priority);
   if (b.deadline !== undefined) data.deadline = b.deadline ? new Date(b.deadline) : null;
   if (b.intake !== undefined) data.intake = b.intake;
-  const app = await db.application.update({ where: { id: b.id }, data, include: { university: { select: { name: true, country: true, city: true, slug: true } } } });
+  const app = await db.application.update({ where: { id }, data, include: { university: { select: { name: true, country: true, city: true, slug: true } } } });
   if (b.status === "submitted") await awardBadge(user.id, "submitted-first");
   if (b.decision === "offer") {
     await awardBadge(user.id, "first-offer");
@@ -79,8 +81,10 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.application.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing application id" }, { status: 400 });
+  const existing = await db.application.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
-  await db.application.delete({ where: { id: b.id } });
+  await db.application.delete({ where: { id } });
   return Response.json({ ok: true });
 }

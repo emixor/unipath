@@ -20,6 +20,11 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  // SEC-004: first-visit SSL-stripping defense. HTTPS is enforced by the
+  // host's 308 redirect and cookies are Secure; HSTS closes the gap where a
+  // user's *first* request is downgraded. Deployed behind the sandbox gateway
+  // and self-hosted Caddy both terminate TLS, so this is safe to always send.
+  { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains; preload" },
 ];
 
 const nextConfig: NextConfig = {

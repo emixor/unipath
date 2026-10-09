@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { BADGES } from "@/lib/badges";
+import { assessRecord } from "@/lib/trust";
 import type { User } from "@prisma/client";
 
 export function parse<T>(s: string | null | undefined, fallback: T): T {
@@ -59,7 +60,7 @@ export async function publicUser(u: User) {
 }
 
 export function serializeUniversity(u: any) {
-  return {
+  const serialized = {
     ...u,
     languages: parse<string[]>(u.languages, []),
     fields: parse<string[]>(u.fields, []),
@@ -67,6 +68,18 @@ export function serializeUniversity(u: any) {
     tests: parse<string[]>(u.tests, []),
     changeLog: parse<{ date: string; summary: string; fields: string[] }[]>(u.changeLog, []),
   };
+  // Feature A (Data Trust & Staleness Engine): every served record carries an
+  // explainable trust classification — freshness tier, confidence, warnings —
+  // computed from the provenance the data model already stores.
+  (serialized as any).trust = assessRecord({
+    source: u.source ?? "Wikidata + univ.cc (WHED)",
+    verifiedAt: u.verifiedAt,
+    changeLog: serialized.changeLog,
+    deadlines: serialized.deadlines,
+    tuitionIntl: u.tuitionIntl,
+    currency: u.currency,
+  });
+  return serialized;
 }
 
 export function serializeUser(u: User, full = false) {

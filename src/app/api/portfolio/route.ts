@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, awardBadge } from "@/lib/server-utils";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -49,12 +49,14 @@ export async function PATCH(req: NextRequest) {
   const _body = await readBody(req, 128000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.portfolioEntry.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing entry id" }, { status: 400 });
+  const existing = await db.portfolioEntry.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
   const data: any = {};
   for (const f of ["kind", "title", "org", "period", "description", "url"]) if (b[f] !== undefined) data[f] = b[f];
   if (b.highlights !== undefined) data.highlights = JSON.stringify(b.highlights);
-  const entry = await db.portfolioEntry.update({ where: { id: b.id }, data });
+  const entry = await db.portfolioEntry.update({ where: { id }, data });
   return Response.json({ entry: ser(entry) });
 }
 
@@ -64,9 +66,11 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 128000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const existing = await db.portfolioEntry.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "Missing entry id" }, { status: 400 });
+  const existing = await db.portfolioEntry.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
-  await db.portfolioEntry.delete({ where: { id: b.id } });
+  await db.portfolioEntry.delete({ where: { id } });
   return Response.json({ ok: true });
 }
 
