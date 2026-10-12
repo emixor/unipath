@@ -11,7 +11,17 @@ export async function api<T = any>(
     cache: "no-store",
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as any).error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    // Silent-failure fix (R20-14): a 401 from a mutating call means the
+    // session died (usually a second tab signed out). Tell the user instead
+    // of failing quietly. Auth/boot endpoints are exempt — they *manage* the
+    // session and handle 401 as a normal "not signed in" answer.
+    const authPaths = ["/api/auth", "/api/socket-auth", "/api/health"];
+    if (res.status === 401 && opts.method && opts.method !== "GET" && !authPaths.some((p) => path.startsWith(p))) {
+      window.dispatchEvent(new CustomEvent("unipath:signed-out", { detail: { path } }));
+    }
+    throw new Error((data as any).error || `Request failed (${res.status})`);
+  }
   return data as T;
 }
 

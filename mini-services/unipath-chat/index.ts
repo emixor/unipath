@@ -63,7 +63,17 @@ function dmParticipants(room: string): [string, string] | null {
   return [a, b];
 }
 
-const httpServer = createServer();
+const httpServer = createServer((req, res) => {
+  // Ops healthcheck (R21): consumed by GET /api/health so the app can report
+  // relay status honestly without assuming the socket handshake works.
+  if (req.url && req.url.split("?")[0] === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ok: true, service: "unipath-chat-relay", time: new Date().toISOString() }));
+    return;
+  }
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "Not found — this is a socket.io relay" }));
+});
 const io = new Server(httpServer, {
   // DO NOT change the path — Caddy forwards on this path via XTransformPort
   path: "/",

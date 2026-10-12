@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   if (limited) return limited;
   const format = req.nextUrl.searchParams.get("format") ?? "json";
 
-  const [applications, tasks, docs, roadmap, portfolio, posts, comments, messages, badges, aiSessions, activity] = await Promise.all([
+  const [applications, tasks, docs, roadmap, portfolio, posts, comments, messages, badges, aiSessions, activity, mentorships, sharedLinks, offers, recommenders] = await Promise.all([
     db.application.findMany({ where: { userId: me.id }, include: { university: { select: { name: true, country: true } } } }),
     db.task.findMany({ where: { userId: me.id } }),
     db.vaultDoc.findMany({ where: { userId: me.id } }),
@@ -35,6 +35,10 @@ export async function GET(req: NextRequest) {
     db.badge.findMany({ where: { userId: me.id } }),
     db.aiSession.findMany({ where: { userId: me.id }, orderBy: { createdAt: "desc" } }),
     db.dailyActivity.findMany({ where: { userId: me.id } }),
+    db.mentorship.findMany({ where: { OR: [{ studentId: me.id }, { mentorId: me.id }] } }),
+    db.sharedLink.findMany({ where: { userId: me.id }, select: { id: true, label: true, scopes: true, expiresAt: true, revokedAt: true, views: true, createdAt: true } }),
+    db.offer.findMany({ where: { userId: me.id } }),
+    db.recommender.findMany({ where: { userId: me.id } }),
   ]);
 
   if (format === "json") {
@@ -48,6 +52,10 @@ export async function GET(req: NextRequest) {
       portfolio: portfolio.map((p) => ({ ...p, highlights: parse(p.highlights, []) })),
       posts, comments, messages: messages.map((m) => ({ ...m, content: m.content })),
       badges, aiSessions: aiSessions.map((a) => ({ ...a, output: parse(a.output, {}) })), activity,
+      mentorships: mentorships.map((m) => ({ ...m, log: parse(m.log, []) })),
+      sharedLinks, // metadata only — raw tokens were never stored (SHA-256 at rest)
+      offers: offers.map((o) => ({ ...o })),
+      recommenders,
       note: "Self-hosted: this file contains everything UniPath stores about you. Deleting your account removes it permanently.",
     };
     return new Response(JSON.stringify(data, null, 2), { headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="unipath-export-${new Date().toISOString().slice(0, 10)}.json"` } });

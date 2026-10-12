@@ -2,12 +2,32 @@
 
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
-import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
-import { PullQuote, Stat } from "@/components/ui-extra";
+import { api, fmtMoney, fmtDate, daysUntil, timeAgo } from "@/lib/api";
+import { PullQuote, Stat, HueAvatar, SkeletonList, EmptyState, verifiedLabel } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag } from "lucide-react";
-import type { University, Scholarship } from "@/lib/types";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag, Heart, MessageSquare, Send, EyeOff, Trash2 } from "lucide-react";
+import type { University, Scholarship, FeedPost } from "@/lib/types";
+
+/** Fee provenance block served by serializeUniversity — null = not in the record. */
+type FeeBlock = { applicationFeeUSD: number | null; waiverNote: string; source: string; verifiedAt: string | null };
+type UniWithFee = University & { fee?: FeeBlock };
+/** A university-scoped post (review or question) — same shape as a feed post plus kind/universityId. */
+type UniPost = FeedPost & { kind: string; universityId: string | null };
+type PostComment = NonNullable<FeedPost["comments"]>[number];
+
+const REVIEW_MIN_CHARS = 10;
+const REVIEW_MAX_CHARS = 3000;
+
+/** Unlike fmtMoney, a real $0 fee stays "$0" — only null means "not in the record". */
+function fmtUSD(n: number) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+}
 
 const EXPLORER_STATUS_META: Record<string, { word: string; cls: string; icon: any }> = {
   ok: { word: "on file", cls: "bg-primary/12 text-primary border-primary/30", icon: CircleCheck },
@@ -170,15 +190,334 @@ function EligibilityExplorer({ uni }: { uni: University }) {
   );
 }
 
+/**
+ * Reviews & Q&A for one university — honest student signals, nothing curated.
+ * Composer kind follows the active tab; like is optimistic with rollback;
+ * report and delete hit the posts route; comments are one level deep.
+ */
+function ReviewsQA({ uni }: { uni: University }) {
+  const { user, toast } = useApp();
+  const [tab, setTab] = useState<"review" | "question">("review");
+  const [posts, setPosts] = useState<UniPost[] | null>(null);
+  const [loadErr, setLoadErr] = useState(false);
+  const [content, setContent] = useState("");
+  const [anon, setAnon] = useState(user?.anonDefault ?? false);
+  const [posting, setPosting] = useState(false);
+  const [openComments, setOpenComments] = useState<string | null>(null);
+  const [comments, setComments] = useState<PostComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [reportTarget, setReportTarget] = useState<UniPost | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reporting, setReporting] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setPosts(null); setLoadErr(false);
+    api<{ posts: UniPost[] }>(`/api/posts?universityId=${uni.id}`)
+      .then((r) => { if (alive) setPosts(r.posts); })
+      .catch(() => { if (alive) setLoadErr(true); });
+    return () => { alive = false; };
+  }, [uni.id]);
+
+  const reviews = posts?.filter((p) => p.kind === "review") ?? [];
+  const questions = posts?.filter((p) => p.kind === "question") ?? [];
+  const visible = tab === "review" ? reviews : questions;
+
+  const submit = async () => {
+    const text = content.trim();
+    if (text.length < REVIEW_MIN_CHARS || posting) return;
+    setPosting(true);
+    try {
+      const r = await api<{ post: UniPost; duplicate?: boolean }>("/api/posts", {
+        method: "POST",
+        body: { content: text, anonymous: anon, universityId: uni.id, kind: tab },
+      });
+      setPosts((ps) => [r.post, ...(ps ?? [])]);
+      setContent("");
+      toast({
+        title: r.duplicate ? "Already posted" : tab === "review" ? "Review posted" : "Question posted",
+        body: r.duplicate ? "Your earlier post is at the top — no twin rows created." : "Thanks for the honest signal.",
+        variant: "success",
+      });
+    } catch (e: any) {
+      toast({ title: "Not posted", body: e?.message ?? "Try again in a moment.", variant: "error" });
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const like = async (p: UniPost) => {
+    // Optimistic, with rollback — a failed like must not lie on screen.
+    const snapshot = posts;
+    setPosts((ps) => ps?.map((x) => x.id === p.id
+      ? { ...x, liked: !x.liked, likeCount: Math.max(0, x.likeCount + (x.liked ? -1 : 1)) }
+      : x) ?? null);
+    try {
+      await api("/api/posts", { method: "PATCH", body: { id: p.id, op: "like" } });
+    } catch (e: any) {
+      setPosts(snapshot);
+      toast({ title: "Couldn't save that", body: e?.message ?? "Like not recorded — try again.", variant: "error" });
+    }
+  };
+
+  const remove = async (p: UniPost) => {
+    // Deleting your own words should never be a one-tap accident.
+    if (!window.confirm("Delete this post? This cannot be undone.")) return;
+    try {
+      await api("/api/posts", { method: "DELETE", body: { id: p.id } });
+      setPosts((ps) => ps?.filter((x) => x.id !== p.id) ?? null);
+      if (openComments === p.id) { setOpenComments(null); setComments([]); }
+      toast({ title: "Deleted", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Couldn't delete", body: e?.message ?? "Try again in a moment.", variant: "error" });
+    }
+  };
+
+  const report = async () => {
+    if (!reportTarget) return;
+    const reason = reportReason.trim();
+    if (reason.length < 5 || reporting) return;
+    setReporting(true);
+    try {
+      await api("/api/posts", { method: "PATCH", body: { id: reportTarget.id, op: "report", reason } });
+      toast({ title: "Reported to moderators", body: "A human reviews every report with an audit trail.", variant: "success" });
+      setReportTarget(null);
+      setReportReason("");
+    } catch (e: any) {
+      toast({ title: "Report not sent", body: e?.message ?? "Try again in a moment.", variant: "error" });
+    } finally {
+      setReporting(false);
+    }
+  };
+
+  const toggleComments = async (p: UniPost) => {
+    if (openComments === p.id) { setOpenComments(null); return; }
+    setOpenComments(p.id);
+    setComments([]);
+    setCommentsLoading(true);
+    try {
+      const r = await api<{ comments: PostComment[] }>(`/api/posts/comments?postId=${p.id}`);
+      setComments(r.comments);
+    } catch {
+      toast({ title: "Comments couldn't load", body: "Try again in a moment.", variant: "error" });
+    } finally {
+      setCommentsLoading(false);
+    }
+  };
+
+  const addComment = async (p: UniPost) => {
+    const text = commentText.trim();
+    if (!text || !user) return;
+    try {
+      const r = await api<{ comment: PostComment }>("/api/posts/comments", {
+        method: "POST",
+        body: { postId: p.id, content: text, anonymous: user.anonDefault },
+      });
+      setComments((c) => [...c, r.comment]);
+      setPosts((ps) => ps?.map((x) => x.id === p.id ? { ...x, commentCount: x.commentCount + 1 } : x) ?? null);
+      setCommentText("");
+    } catch (e: any) {
+      toast({ title: "Comment not posted", body: e?.message ?? "Try again in a moment.", variant: "error" });
+    }
+  };
+
+  const closeReport = () => { setReportTarget(null); setReportReason(""); };
+
+  return (
+    <section className="mt-12" aria-label={`Student reviews and questions about ${uni.name}`}>
+      <div className="rounded-2xl border hairline bg-card p-5 md:p-6 card-shadow">
+        <h2 className="font-display text-xl font-semibold mb-1.5">Reviews &amp; Q&amp;A</h2>
+        <p className="text-[13px] leading-relaxed text-muted-foreground mb-5">
+          Honest signals from students — nothing here is curated by the university. Post anonymously when the process feels too personal; report anything that isn't honest.
+        </p>
+
+        <Tabs value={tab} onValueChange={(v) => setTab(v as "review" | "question")}>
+          <TabsList aria-label="Switch between reviews and questions">
+            <TabsTrigger value="review">Reviews ({reviews.length})</TabsTrigger>
+            <TabsTrigger value="question">Questions ({questions.length})</TabsTrigger>
+          </TabsList>
+
+          {/* Composer — kind follows the active tab */}
+          <div className="mt-4 rounded-xl border hairline bg-background p-4">
+            {user ? (
+              <>
+                <Label htmlFor="uni-composer" className="sr-only">{tab === "review" ? "Write a review" : "Ask a question"}</Label>
+                <Textarea
+                  id="uni-composer"
+                  value={content}
+                  onChange={(e) => setContent(e.target.value.slice(0, REVIEW_MAX_CHARS))}
+                  rows={3}
+                  maxLength={REVIEW_MAX_CHARS}
+                  placeholder={tab === "review"
+                    ? "How did the costs, aid and teaching actually feel? Be the honest signal the next student needs…"
+                    : "Ask what the brochure doesn't tell you — someone here knows…"}
+                  className="border-0 p-0 focus-visible:ring-0 resize-none text-[14px] leading-relaxed"
+                />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 pt-3 border-t hairline">
+                  <div className="flex items-center gap-1.5">
+                    <Switch id="uni-anon" checked={anon} onCheckedChange={setAnon} className="scale-90" />
+                    <Label htmlFor="uni-anon" className="text-xs text-muted-foreground cursor-pointer"><EyeOff size={11} className="inline mr-0.5" aria-hidden="true" /> Post anonymously</Label>
+                  </div>
+                  <span className={`text-[11px] tabular-nums ${content.length >= REVIEW_MAX_CHARS ? "text-destructive font-medium" : "text-muted-foreground"}`} aria-live="polite">
+                    {content.length}/3,000
+                  </span>
+                  <Button size="sm" onClick={submit} disabled={content.trim().length < REVIEW_MIN_CHARS || posting} className="ml-auto">
+                    <Send size={13} className="mr-1" aria-hidden="true" /> {posting ? "Posting…" : tab === "review" ? "Post review" : "Post question"}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">Sign in to add a review or question — your honest signal helps the next student choose.</p>
+            )}
+          </div>
+
+          {/* List — newest first, straight from the server */}
+          <div className="mt-5">
+            {posts === null ? (
+              loadErr ? (
+                <EmptyState icon={CircleAlert} title="Couldn't load" body="This list didn't load. Check your connection and reload the page." compact />
+              ) : (
+                <div role="status" aria-label="Loading reviews and questions"><SkeletonList rows={3} /></div>
+              )
+            ) : visible.length === 0 ? (
+              tab === "review" ? (
+                <EmptyState icon={Star} title="No reviews yet" body="Be the first honest signal for the next student." compact />
+              ) : (
+                <EmptyState icon={CircleHelp} title="No questions yet" body="Be the first to ask what the brochure doesn't tell you." compact />
+              )
+            ) : (
+              <ul className="divide-y hairline">
+                {visible.map((p) => (
+                  <li key={p.id} className="py-4 first:pt-0 last:pb-0 animate-fadein">
+                    <div className="flex items-start gap-2.5 mb-2">
+                      <HueAvatar name={p.author.name} hue={p.author.avatarHue} size={32} verified={p.author.verified} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium">
+                          {p.author.name}
+                          {p.author.verified !== "none" && !p.anonymous && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary border border-primary/30 rounded-full px-1.5 py-px" title={verifiedLabel(p.author.verified)}>
+                              <BadgeCheck size={10} aria-hidden="true" /> verified
+                            </span>
+                          )}
+                          <span className={`inline-flex text-[10px] font-semibold uppercase tracking-wider rounded-full px-1.5 py-px border ${p.kind === "review" ? "text-accent border-accent/30 bg-accent/8" : "text-primary border-primary/30 bg-primary/8"}`}>
+                            {p.kind === "review" ? "Review" : "Question"}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">{p.author.role}{p.author.country && ` · ${p.author.country}`} · {timeAgo(p.createdAt)}</div>
+                      </div>
+                      {user?.id === p.author.id && p.author.id !== "anon" && (
+                        <button onClick={() => remove(p)} aria-label="Delete your post" className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-secondary transition-colors">
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-[14px] leading-[1.75] whitespace-pre-wrap">{p.content}</p>
+
+                    <div className="flex items-center gap-1 mt-2.5">
+                      <button onClick={() => like(p)} aria-pressed={p.liked} aria-label={`Like this ${p.kind}, ${p.likeCount} likes`} className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors ${p.liked ? "text-accent" : "text-muted-foreground"}`}>
+                        <Heart size={14} className={p.liked ? "fill-current" : ""} aria-hidden="true" /> {p.likeCount}
+                      </button>
+                      <button onClick={() => toggleComments(p)} aria-expanded={openComments === p.id} aria-label={`Comments, ${p.commentCount}`} className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors text-muted-foreground">
+                        <MessageSquare size={14} aria-hidden="true" /> {p.commentCount}
+                      </button>
+                      <button onClick={() => { setReportTarget(p); setReportReason(""); }} aria-label={`Report this ${p.kind} to moderators`} className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors text-muted-foreground hover:text-accent">
+                        <Flag size={13} aria-hidden="true" /> Report
+                      </button>
+                    </div>
+
+                    {openComments === p.id && (
+                      <div className="mt-3 space-y-2.5 animate-fadein" role="region" aria-label={`Comments on this ${p.kind}`}>
+                        {commentsLoading ? (
+                          <div className="space-y-2" role="status" aria-label="Loading comments">
+                            {[0, 1].map((i) => <div key={i} className="h-10 rounded-lg bg-secondary/50 animate-pulse-soft" />)}
+                          </div>
+                        ) : (
+                          <>
+                            {comments.length === 0 && <p className="text-xs text-muted-foreground">No replies yet — one level deep, kind and useful.</p>}
+                            {comments.map((c) => (
+                              <div key={c.id} className="flex gap-2.5">
+                                <HueAvatar name={c.author.name} hue={c.author.avatarHue} size={24} />
+                                <div className="flex-1 bg-secondary/50 rounded-lg px-3 py-2">
+                                  <div className="text-xs font-medium">{c.author.name} <span className="text-muted-foreground font-normal">· {timeAgo(c.createdAt)}</span></div>
+                                  <p className="text-[13px] mt-0.5">{c.content}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </>
+                        )}
+                        {user ? (
+                          <div className="flex gap-2">
+                            <Input
+                              value={commentText}
+                              onChange={(e) => setCommentText(e.target.value.slice(0, 1000))}
+                              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addComment(p); } }}
+                              placeholder="Add a kind, useful reply…"
+                              className="h-9 text-[13px]"
+                              aria-label={`Add a reply to this ${p.kind}`}
+                            />
+                            <Button size="sm" variant="outline" onClick={() => addComment(p)} disabled={!commentText.trim()} aria-label="Send reply"><Send size={13} aria-hidden="true" /></Button>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">Sign in to reply.</p>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Tabs>
+      </div>
+
+      {/* Report dialog — human moderation with an audit trail */}
+      <Dialog open={reportTarget !== null} onOpenChange={(v) => { if (!v) closeReport(); }}>
+        <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2"><Flag size={15} className="text-accent" /> Report this {reportTarget?.kind === "question" ? "question" : "review"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              Tell the moderators what's wrong. Reports are reviewed by humans with an audit trail; the poster is never told who reported.
+            </p>
+            <div>
+              <Label htmlFor="uni-report-reason" className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground block mb-1.5">
+                Reason <span className="normal-case font-normal">({reportReason.trim().length}/300, min 5)</span>
+              </Label>
+              <Textarea
+                id="uni-report-reason"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value.slice(0, 300))}
+                rows={4}
+                maxLength={300}
+                placeholder="e.g. This review promotes a paid agent, not a real experience."
+                className="text-sm leading-relaxed"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={closeReport}>Cancel</Button>
+              <Button size="sm" onClick={report} disabled={reporting || reportReason.trim().length < 5}>
+                {reporting ? "Sending…" : "Send report"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
 export function UniversityDetail({ id }: { id: string }) {
   const { go, compareIds, toggleCompare, toast } = useApp();
-  const [uni, setUni] = useState<University | null>(null);
+  const [uni, setUni] = useState<UniWithFee | null>(null);
   const [scholarships, setScholarships] = useState<Scholarship[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const release = queueMicrotask(() => setLoading(true));
-    api<{ university: University; scholarships: Scholarship[] }>(`/api/universities?id=${id}`)
+    api<{ university: UniWithFee; scholarships: Scholarship[] }>(`/api/universities?id=${id}`)
       .then((r) => { setUni(r.university); setScholarships(r.scholarships); })
       .finally(() => setLoading(false));
   }, [id]);
@@ -194,6 +533,7 @@ export function UniversityDetail({ id }: { id: string }) {
   const hue = (uni.name.length * 37) % 360;
   const totalCost = uni.tuitionIntl + uni.livingCost;
   const localTotal = uni.tuitionLocal + uni.livingCost;
+  const fee = uni.fee;
 
   const shortlist = async () => {
     try {
@@ -319,6 +659,26 @@ export function UniversityDetail({ id }: { id: string }) {
                 <div className="flex justify-between text-xs text-muted-foreground"><span>Domestic students pay</span><span>{fmtMoney(localTotal)} total</span></div>
               )}
             </div>
+            {/* Application fee — provenance-honest: null means not in the record,
+                never a guessed number, never a fake $0. */}
+            <div className="border-t hairline mt-3 pt-3 space-y-1">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Application fee</span>
+                {fee && fee.applicationFeeUSD != null
+                  ? <strong>{fmtUSD(fee.applicationFeeUSD)}</strong>
+                  : <strong className="text-muted-foreground font-normal">—</strong>}
+              </div>
+              {fee && fee.applicationFeeUSD != null ? (
+                <p className="text-[11px] leading-relaxed text-muted-foreground/85">
+                  {fee.source || "community-maintained"} · {fee.verifiedAt ? <>last verified {fmtDate(fee.verifiedAt)}</> : "unverified"}
+                </p>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-muted-foreground/85">Not in the record — check the official page.</p>
+              )}
+              {fee?.waiverNote && (
+                <p className="text-[11px] leading-relaxed text-muted-foreground/85"><span className="font-medium text-foreground/70">Waivers:</span> {fee.waiverNote}</p>
+              )}
+            </div>
             <Button size="sm" variant="outline" className="w-full mt-4" onClick={() => go("tools")}>Open cost planner</Button>
           </div>
 
@@ -347,6 +707,9 @@ export function UniversityDetail({ id }: { id: string }) {
           )}
         </aside>
       </div>
+
+      {/* ——— Reviews & Q&A: honest student signals for this university ——— */}
+      <ReviewsQA uni={uni} />
 
       {/* ——— Provenance footer ——— */}
       <footer className="mt-10 pt-5 border-t hairline flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">

@@ -1,6 +1,6 @@
 export type View =
   | "dashboard" | "atlas" | "university" | "compare" | "shortlist" | "scholarships"
-  | "applications" | "documents" | "roadmap" | "counselor" | "portfolio" | "offers" | "wellbeing"
+  | "applications" | "documents" | "roadmap" | "planner" | "counselor" | "portfolio" | "offers" | "wellbeing"
   | "roster"
   | "community" | "stories" | "people" | "messages" | "events" | "wiki"
   | "tools" | "profile" | "settings";
@@ -79,6 +79,8 @@ export type SessionUser = PublicUser & {
   focusMode: boolean;
   anonDefault: boolean;
   quietHours: { from?: string; to?: string };
+  notifCats: Partial<NotifCats>;
+  moodSharing: boolean;
 };
 
 export type University = {
@@ -137,3 +139,39 @@ export type NotificationItem = {
 };
 
 export type BadgeItem = { code: string; label: string; description: string; earnedAt: string | null };
+
+/* ——— R21 additions ——— */
+
+export type MentorshipT = {
+  id: string;
+  status: "requested" | "active" | "closed" | "declined";
+  goal: string;
+  cadence: string;
+  log: { date: string; notes: string }[];
+  createdAt: string;
+  respondedAt: string | null;
+  closedAt: string | null;
+  student: { id: string; name: string; avatarHue: number; field: string; country: string };
+  mentor: { id: string; name: string; avatarHue: number; field: string; country: string; verified: string };
+  role: "student" | "mentor";
+  checkinDue: boolean;
+};
+
+export type SharedLinkT = {
+  id: string;
+  label: string;
+  scopes: string[];
+  expiresAt: string;
+  revokedAt: string | null;
+  views: number;
+  createdAt: string;
+};
+
+export type NotifCats = { deadlines: boolean; social: boolean; events: boolean; badges: boolean; messages: boolean };
+
+export type UniFee = {
+  applicationFeeUSD: number | null;
+  feeWaiverNote: string;
+  feeSource: string;
+  feeVerifiedAt: string | null;
+};

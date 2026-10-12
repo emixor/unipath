@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useApp } from "@/lib/store";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useApp, type Toast } from "@/lib/store";
 import { api, fmtMoney, fmtDate, daysUntil } from "@/lib/api";
 import { FX_TO_USD, fromUSD, rateLine } from "@/lib/fx";
 import { PageBanner, EmptyState, SkeletonList, DeadlineChip } from "@/components/ui-extra";
@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import {
   GraduationCap, Plus, Trash2, Landmark, Check, X as XIcon, Hourglass,
   ShieldCheck, Table2, Handshake, AlertCircle, GitCompareArrows, X, Coins,
+  Scale, CalendarClock, CalendarX2, ShieldAlert, PenLine, Copy, Loader2,
 } from "lucide-react";
 
 type Offer = {
@@ -25,9 +26,15 @@ type Offer = {
   tuition: number; living: number; currency: string;
   scholarshipName: string; scholarshipAmount: number; scholarshipRenewable: boolean;
   conditional: boolean; decision: string; decideBy: string | null; notes: string;
-  computed: { grossYear1USD: number; netYear1USD: number; netFourYearUSD: number; visaFundsUSD: number };
+  computed: {
+    grossYear1USD: number; netYear1USD: number; netFourYearUSD: number; visaFundsUSD: number;
+    aidUSD: number; gapYear1USD: number; gapNoAidYear1USD: number; gapIfConditionalFailsUSD: number;
+    aidConditional: boolean; aidRenewable: boolean;
+  };
 };
-type Summary = { cheapestId: string | null; richestId: string | null; nextDecisionId: string | null };
+type Conflict = { kind: "decision-clash" | "conditional-aid" | "no-deadline"; offerIds: string[]; detail: string };
+type Summary = { cheapestId: string | null; richestId: string | null; nextDecisionId: string | null; conflicts: Conflict[] };
+type AppealResult = { draft: string; engine: string; note: string };
 type UniOption = { id: string; name: string; country: string; currency: string; tuitionIntl: number; livingCost: number };
 type ParsedOffer = { parsed: Record<string, any>; found: string[]; missing: string[]; engine: string; note: string };
 
@@ -43,7 +50,7 @@ const DECISIONS: { id: string; label: string; style: string }[] = [
 export function OffersView() {
   const { go, toast } = useApp();
   const [offers, setOffers] = useState<Offer[] | null>(null);
-  const [summary, setSummary] = useState<Summary>({ cheapestId: null, richestId: null, nextDecisionId: null });
+  const [summary, setSummary] = useState<Summary>({ cheapestId: null, richestId: null, nextDecisionId: null, conflicts: [] });
   const [addOpen, setAddOpen] = useState(false);
   const [unis, setUnis] = useState<UniOption[]>([]);
   const [saving, setSaving] = useState(false);
@@ -62,6 +69,12 @@ export function OffersView() {
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
 
+  // aid appeal — draft only, the student sends it themselves
+  const [appealOffer, setAppealOffer] = useState<Offer | null>(null);
+
+  // scroll target for "Review offers" when a conflict can't open the compare dialog
+  const offersGridRef = useRef<HTMLDivElement>(null);
+
   const empty = {
     universityId: "", program: "", degree: "bachelor", intake: "Fall 2027",
     tuition: "", living: "", currency: "USD", scholarshipName: "",
@@ -71,7 +84,8 @@ export function OffersView() {
   const [form, setForm] = useState(empty);
 
   const load = () => api<{ offers: Offer[]; summary: Summary; homeCurrency?: string }>("/api/offers").then((r) => {
-    setOffers(r.offers); setSummary(r.summary);
+    setOffers(r.offers);
+    setSummary({ ...r.summary, conflicts: r.summary.conflicts ?? [] });
     if (r.homeCurrency !== undefined) setHomeCur(r.homeCurrency);
     setCompareIds((ids) => ids.filter((id) => r.offers.some((o) => o.id === id))); // prune removed offers
     setCompareOpen((open) => open && r.offers.length >= 2);
@@ -97,6 +111,8 @@ export function OffersView() {
 
   /** USD → display currency. Returns null when no conversion is active. */
   const conv = (usd: number): number | null => (homeCur && homeCur !== "USD" ? fromUSD(usd, homeCur) : null);
+  /** USD → display string in the home currency (or plain USD when no conversion). */
+  const show = (usd: number) => (conv(usd) !== null ? fmtMoney(conv(usd)!, homeCur) : fmtMoney(usd));
 
   const openAdd = () => {
     setForm(empty); setAddOpen(true); setTab("manual"); setLetter(""); setParsed(null);
@@ -219,6 +235,24 @@ export function OffersView() {
     [offers, compareIds],
   );
 
+  // Funding scenarios order: decisions you still owe (pending) and commitments
+  // (accepted) surface first; waitlist/declined stay visible but sink. Stable
+  // sort keeps the desk's own order inside each group.
+  const scenarioOffers = useMemo(() => {
+    const rank = (d: string) => (d === "pending" ? 0 : d === "accepted" ? 1 : 2);
+    return [...(offers ?? [])].sort((a, b) => rank(a.decision) - rank(b.decision));
+  }, [offers]);
+
+  const reviewConflict = (c: Conflict) => {
+    const ids = c.offerIds.filter((id) => (offers ?? []).some((o) => o.id === id));
+    if (ids.length >= 2) {
+      setCompareIds(ids.slice(0, 3));
+      setCompareOpen(true);
+    } else {
+      offersGridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   useEffect(() => {
     if (!compareOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setCompareOpen(false); };
@@ -276,8 +310,143 @@ export function OffersView() {
               label={nextDec ? `decide ${nextDec.university?.name} by ${fmtDate(nextDec.decideBy)}` : "no decision deadlines"} accent={!!nextDec} />
           </div>
 
+          {/* funding scenarios — year one, priced three ways, straight from the letters */}
+          <section aria-label="Funding scenarios"
+            className={cn("rounded-xl border hairline bg-card overflow-hidden", summary.conflicts.length > 0 ? "mb-6" : "mb-10")}>
+            <div className="px-5 pt-5 pb-2">
+              <h2 className="font-display text-xl font-semibold flex items-center gap-2"><Scale size={18} className="text-primary" /> Funding scenarios</h2>
+              <p className="text-xs text-muted-foreground mt-1 max-w-3xl">
+                The same year priced three ways — what the letter promises, what survives if conditional aid fails, and the no-aid ceiling.
+                {homeCur && homeCur !== "USD" && <> All figures read in {homeCur}, converted at the published static rate ({rateLine(homeCur)}).</>}
+              </p>
+            </div>
+            {/* desktop: the honest table */}
+            <div className="hidden md:block overflow-x-auto mt-1">
+              <table className="w-full text-[13px] min-w-[720px]">
+                <thead>
+                  <tr className="border-b hairline">
+                    <th className="text-left px-5 py-3 w-[250px] font-medium text-muted-foreground align-top">Offer</th>
+                    <th className="text-left px-4 py-3 w-44 font-medium text-muted-foreground align-top">
+                      As offered{homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}
+                      <div className="text-[10.5px] font-sans font-normal text-muted-foreground/80 mt-0.5 max-w-[190px]">Net year 1 after the award in the letter.</div>
+                    </th>
+                    <th className="text-left px-4 py-3 w-52 font-medium text-muted-foreground align-top">
+                      If conditional aid fails{homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}
+                      <div className="text-[10.5px] font-sans font-normal text-accent/80 mt-0.5 max-w-[210px]">Conditional money is not money yet — plan for it failing.</div>
+                    </th>
+                    <th className="text-left px-4 py-3 w-44 font-medium text-muted-foreground align-top">
+                      No aid at all{homeCur && homeCur !== "USD" ? ` (${homeCur})` : " (USD)"}
+                      <div className="text-[10.5px] font-sans font-normal text-muted-foreground/80 mt-0.5 max-w-[190px]">Tuition + living with zero aid — the honest ceiling.</div>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y hairline">
+                  {scenarioOffers.map((o) => (
+                    <tr key={o.id}>
+                      <td className="px-5 py-3">
+                        <div className="font-medium truncate max-w-[230px]">{o.university?.name ?? "Unknown university"}</div>
+                        <div className="text-[11px] text-muted-foreground truncate max-w-[230px]">{o.program}</div>
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {o.conditional && (
+                            <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-accent/12 text-accent">conditional</span>
+                          )}
+                          {o.computed.aidRenewable && o.scholarshipAmount > 0 && (
+                            <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">renewable</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">{show(o.computed.netYear1USD)}</td>
+                      <td className={cn("px-4 py-3 tabular-nums", o.computed.aidConditional && "text-accent font-semibold")}>
+                        {show(o.computed.gapIfConditionalFailsUSD)}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-muted-foreground">{show(o.computed.gapNoAidYear1USD)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* mobile: same data, stacked cards */}
+            <div className="md:hidden divide-y hairline">
+              {scenarioOffers.map((o) => (
+                <div key={o.id} className="px-4 py-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[13.5px] truncate">{o.university?.name ?? "Unknown university"}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">{o.program}</div>
+                    </div>
+                    <div className="flex flex-wrap justify-end gap-1 shrink-0 max-w-[45%]">
+                      {o.conditional && (
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-accent/12 text-accent">conditional</span>
+                      )}
+                      {o.computed.aidRenewable && o.scholarshipAmount > 0 && (
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">renewable</span>
+                      )}
+                    </div>
+                  </div>
+                  <dl className="space-y-1 text-[13px]">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted-foreground">As offered</dt>
+                      <dd className="font-medium tabular-nums">{show(o.computed.netYear1USD)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted-foreground">If conditional aid fails</dt>
+                      <dd className={cn("tabular-nums", o.computed.aidConditional && "text-accent font-semibold")}>{show(o.computed.gapIfConditionalFailsUSD)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted-foreground">No aid at all</dt>
+                      <dd className="tabular-nums text-muted-foreground">{show(o.computed.gapNoAidYear1USD)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ))}
+            </div>
+            <div className="px-5 py-3 border-t hairline bg-secondary/30 text-[11px] text-muted-foreground flex items-start gap-1.5">
+              <AlertCircle size={11} className="mt-0.5 shrink-0" />
+              <span>Scenarios use only figures from your offer letters. Renewal terms live in the letter — read it before betting a year on conditional aid.</span>
+            </div>
+          </section>
+
+          {/* conflicts — what the desk noticed; hidden entirely when the desk is clean */}
+          {summary.conflicts.length > 0 && (
+            <section aria-label="Conflicts to resolve" className="rounded-xl border border-accent/30 bg-accent/[0.06] p-5 mb-10">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert size={18} className="text-accent mt-0.5 shrink-0" />
+                <div>
+                  <h2 className="font-display text-lg font-semibold">Before you commit</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">What the desk noticed — each one is fixed with a date, a letter, or a phone call.</p>
+                </div>
+              </div>
+              <ul className="mt-4 space-y-3">
+                {summary.conflicts.map((c) => {
+                  const Icon = c.kind === "decision-clash" ? CalendarClock : c.kind === "conditional-aid" ? ShieldAlert : CalendarX2;
+                  const kindLabel = c.kind === "decision-clash" ? "Deadline clash" : c.kind === "conditional-aid" ? "Conditional aid" : "No deadline";
+                  const involved = c.offerIds
+                    .map((id) => (offers ?? []).find((o) => o.id === id))
+                    .filter((o): o is Offer => !!o);
+                  const names = involved.map((o) => o.university?.name ?? "an offer").join(" + ");
+                  return (
+                    <li key={`${c.kind}-${c.offerIds.join("-")}`} className="flex flex-wrap items-start gap-x-3 gap-y-2 text-[13px] leading-relaxed">
+                      <span className="mt-0.5 shrink-0 rounded-full bg-accent/12 p-1.5 text-accent" aria-hidden="true"><Icon size={13} /></span>
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-accent">{kindLabel}</span>
+                        <p>{c.detail}</p>
+                        {names && <p className="text-[11px] text-muted-foreground mt-0.5">{names}</p>}
+                      </div>
+                      <Button size="sm" variant="outline"
+                        className="h-7 text-[12px] border-accent/40 hover:bg-accent/10 hover:text-accent"
+                        aria-label={`Review offers involved in: ${kindLabel}`}
+                        onClick={() => reviewConflict(c)}>
+                        Review offers
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
           {/* offer cards */}
-          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5 mb-10">
+          <div ref={offersGridRef} className="grid md:grid-cols-2 xl:grid-cols-3 gap-5 mb-10 scroll-mt-6">
             {offers.map((o) => {
               const isCheapest = o.id === summary.cheapestId && offers.length > 1;
               const isRichest = o.id === summary.richestId && offers.length > 1;
@@ -392,6 +561,13 @@ export function OffersView() {
                             <Hourglass size={13} className="mr-1" /> Hold
                           </Button>
                         )}
+                        {(o.decision === "accepted" || o.decision === "pending") && (
+                          <Button size="sm" variant="ghost" disabled={busyId === o.id}
+                            onClick={() => setAppealOffer(o)}
+                            aria-label={`Draft aid appeal for ${o.university?.name ?? "this offer"}`}>
+                            <PenLine size={13} className="mr-1" /> Draft aid appeal
+                          </Button>
+                        )}
                         <Button size="sm" variant="ghost" className="text-destructive px-2" disabled={busyId === o.id} onClick={() => remove(o)} aria-label="Remove offer">
                           <Trash2 size={13} />
                         </Button>
@@ -488,6 +664,11 @@ export function OffersView() {
       {/* head-to-head compare dialog */}
       {compareOpen && compareOffers.length >= 2 && (
         <CompareDialog offers={compareOffers} onClose={() => setCompareOpen(false)} go={go} homeCur={homeCur} />
+      )}
+
+      {/* aid appeal draft dialog — draft only, nothing is ever sent */}
+      {appealOffer && (
+        <AppealDialog key={appealOffer.id} offer={appealOffer} toast={toast} onClose={() => setAppealOffer(null)} />
       )}
 
       {/* add-offer dialog */}
@@ -724,6 +905,130 @@ function CompareDialog({ offers, onClose, go, homeCur }: { offers: Offer[]; onCl
           <span className="inline-flex items-center gap-1.5"><AlertCircle size={11} /> {active ? `Conversions use the published static rate (${rateLine(homeCur)}) — confirm with each university's own invoice.` : "FX conversions are approximations from the published rate table — confirm with each university's own invoice."}</span>
           <span className="inline-flex items-center gap-1.5"><ShieldCheck size={11} /> visa funds = the number a consulate wants to see, not what you'll spend.</span>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ————— Aid appeal draft —————
+ * Grounded in the offer's stored figures — the same numbers the desk computed
+ * from. The model (or its rule-based fallback) writes a starting draft; the
+ * student edits it and sends it themselves. There is no send button here by
+ * design: UniPath never contacts an aid office on anyone's behalf.
+ */
+function AppealDialog({ offer, toast, onClose }: { offer: Offer; toast: (t: Omit<Toast, "id">) => void; onClose: () => void }) {
+  const [changed, setChanged] = useState("");
+  const [tone, setTone] = useState<"warm" | "factual">("warm");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<AppealResult | null>(null);
+  const [draft, setDraft] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const chars = changed.trim().length;
+  const ready = chars >= 20;
+
+  const draftIt = async () => {
+    if (!ready || loading) return;
+    setLoading(true); setCopied(false);
+    try {
+      const r = await api<AppealResult>("/api/ai", {
+        method: "POST",
+        body: { action: "appeal-draft", offerId: offer.id, newInformation: changed.trim(), tone },
+      });
+      setResult(r); setDraft(r.draft);
+    } catch (e: any) {
+      toast({ title: "Could not draft the appeal", body: e.message, variant: "error" });
+    } finally { setLoading(false); }
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setCopied(true);
+      toast({ title: "Draft copied", body: "Paste it into your own email — after checking every figure against the official invoice.", variant: "success" });
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      toast({ title: "Clipboard unavailable", body: "Select the draft text and copy it manually.", variant: "error" });
+    }
+  };
+
+  const aidLine = offer.scholarshipAmount > 0
+    ? `${offer.scholarshipName || "Scholarship"} ${fmtMoney(offer.scholarshipAmount, offer.currency)}${offer.scholarshipRenewable ? " / yr renewable" : " one-time"}`
+    : "no scholarship recorded";
+
+  return (
+    <div className="fixed inset-0 z-50 bg-foreground/40 grid place-items-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Draft an aid appeal" onClick={onClose}>
+      <div className="bg-card rounded-xl border hairline p-6 w-full max-w-lg space-y-4 card-shadow animate-rise my-8" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="font-display text-xl font-semibold">Draft an aid appeal</h3>
+            <p className="text-xs text-muted-foreground mt-1">For the aid office at {offer.university?.name ?? "the university"}. UniPath writes nothing into your outbox — you copy, edit, and send.</p>
+          </div>
+          <Button size="sm" variant="ghost" aria-label="Close appeal draft" onClick={onClose} className="px-2 shrink-0"><X size={16} /></Button>
+        </div>
+
+        {/* the offer as stored — no invented figures, ever */}
+        <div className="rounded-lg border hairline bg-secondary/30 px-3.5 py-3 text-[12.5px] leading-relaxed">
+          <div className="font-medium">{offer.program} · {offer.degree} · {offer.intake}</div>
+          <div className="text-muted-foreground">
+            Tuition {fmtMoney(offer.tuition, offer.currency)} / yr · {aidLine}
+            {offer.conditional && <span className="text-accent font-medium"> · conditional</span>}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between">
+            <Label htmlFor="ap-changed">What has changed?</Label>
+            <span className={cn("text-[11px] tabular-nums", ready ? "text-primary" : "text-muted-foreground")} aria-live="polite">{chars}/20 min</span>
+          </div>
+          <Textarea id="ap-changed" value={changed} onChange={(e) => setChanged(e.target.value)} disabled={loading}
+            className="min-h-[100px]" aria-label="What has changed"
+            placeholder="e.g. My father's workplace closed in March and our household income dropped by about 40% — I can send documentation." />
+          <p className="text-[11px] text-muted-foreground">One concrete, documentable change beats three vague ones — aid offices respond to specifics.</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="ap-tone">Tone</Label>
+          <Select value={tone} onValueChange={(v) => setTone(v === "factual" ? "factual" : "warm")}>
+            <SelectTrigger id="ap-tone" aria-label="Appeal tone"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="warm">Warm — human first, facts close behind</SelectItem>
+              <SelectItem value="factual">Factual — numbers and dates, plainly</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <Button onClick={draftIt} disabled={!ready || loading} className="w-full">
+          {loading ? (<><Loader2 size={13} className="mr-1.5 animate-spin" /> Drafting…</>) : result ? "Redraft with this information" : "Draft the appeal"}
+        </Button>
+        {!ready && (
+          <p className="text-[11px] text-muted-foreground text-center">Describe the change in at least 20 characters to unlock drafting.</p>
+        )}
+
+        {result && (
+          <div className="rounded-lg border hairline bg-card p-3.5 space-y-2.5 animate-rise" aria-live="polite">
+            <div className="flex items-center gap-2">
+              <span className={cn("text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full", result.engine === "model" ? "bg-primary/10 text-primary" : "bg-secondary text-secondary-foreground")}>
+                {result.engine === "model" ? "AI model" : "Rule-based draft"}
+              </span>
+              <Button size="sm" variant="outline" className="ml-auto h-7 text-[12px]" onClick={copy} aria-label="Copy draft to clipboard">
+                <Copy size={12} className="mr-1" /> {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Editable appeal draft"
+              className="min-h-[200px] font-serif text-[13px] leading-[1.75] bg-secondary/20" />
+            <p className="text-[11px] text-muted-foreground flex items-start gap-1.5">
+              <AlertCircle size={11} className="mt-0.5 shrink-0" />
+              <span>Draft only — you send it yourself. Check every figure against the official invoice.</span>
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

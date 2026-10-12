@@ -130,11 +130,48 @@ export async function PATCH(req: NextRequest) {
   if (b.focusMode !== undefined) data.focusMode = !!b.focusMode;
   if (b.anonDefault !== undefined) data.anonDefault = !!b.anonDefault;
   if (b.mentor !== undefined) data.mentor = !!b.mentor;
-  for (const key of ["quietHours", "slots"] as const) {
+  if (b.moodSharing !== undefined) data.moodSharing = !!b.moodSharing;
+  if (b.visibility !== undefined) {
+    // Per-section visibility map: keys must be known sections, values must be
+    // one of the three allowed audience levels.
+    const SECTIONS = ["profile", "portfolio", "roadmap", "wellbeing", "contacts", "activity"];
+    const LEVELS = ["public", "connections", "private"];
+    const vis = b.visibility as Record<string, unknown>;
+    if (!vis || typeof vis !== "object" || Array.isArray(vis)) {
+      return Response.json({ error: "visibility must be an object" }, { status: 400 });
+    }
+    for (const [k, v] of Object.entries(vis)) {
+      if (!SECTIONS.includes(k) || !LEVELS.includes(String(v))) {
+        return Response.json({ error: `visibility.${k} is not a valid section/level` }, { status: 400 });
+      }
+    }
+    data.visibility = JSON.stringify(vis);
+  }
+  for (const key of ["quietHours", "slots", "notifCats", "examTimeline"] as const) {
     if (b[key] !== undefined) {
       try {
         const encoded = JSON.stringify(JSON.parse(JSON.stringify(b[key])));
         if (encoded.length > 4000) return Response.json({ error: `${key} is too large` }, { status: 400 });
+        // notifCats must be a flat boolean map of known categories.
+        if (key === "notifCats") {
+          const cats = JSON.parse(encoded);
+          const allowed = ["deadlines", "social", "events", "badges", "messages"];
+          for (const [k, v] of Object.entries(cats)) {
+            if (!allowed.includes(k) || typeof v !== "boolean") {
+              return Response.json({ error: "notifCats keys must be known categories with boolean values" }, { status: 400 });
+            }
+          }
+        }
+        // examTimeline must be an array of {exam, date, note?}.
+        if (key === "examTimeline") {
+          const tl = JSON.parse(encoded);
+          if (!Array.isArray(tl) || tl.length > 24) return Response.json({ error: "examTimeline must be an array of at most 24 entries" }, { status: 400 });
+          for (const e of tl) {
+            if (!e || typeof e.exam !== "string" || typeof e.date !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(e.date)) {
+              return Response.json({ error: "examTimeline entries need {exam, date: YYYY-MM-DD, note?}" }, { status: 400 });
+            }
+          }
+        }
         data[key] = encoded;
       } catch {
         return Response.json({ error: `${key} is not valid data` }, { status: 400 });

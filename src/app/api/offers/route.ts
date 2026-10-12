@@ -15,6 +15,17 @@ export const runtime = "nodejs";
  */
 const toUSD = (v: number, c: string) => Math.round(v * (FX_TO_USD[c] ?? 1));
 
+/** Calendar-day number (UTC year+month+day) — deadline clashes are measured in
+ * whole days, never in milliseconds, so a 23:59 vs 00:01 pair two days apart
+ * can't read as "the same day". */
+const dayNum = (iso: string | Date) => {
+  const d = new Date(iso);
+  return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+};
+
+type ConflictKind = "decision-clash" | "conditional-aid" | "no-deadline";
+type Conflict = { kind: ConflictKind; offerIds: string[]; detail: string };
+
 async function me(req: NextRequest) { return currentUserFromRequest(req); }
 
 const UNI_SELECT = { id: true, name: true, country: true, city: true, slug: true } as const;
@@ -28,6 +39,15 @@ const serialize = (o: any) => {
   const netFourYearUSD = Math.max(0, grossYear1USD * 4 - fourYearSchUSD);
   // Visa "seasoned funds" heuristic used elsewhere in the app: year-1 net + 10%.
   const visaFundsUSD = Math.round(netYear1USD * 1.1);
+  // Funding-scenario gaps (Task 21-f): straight subtraction on purpose — a
+  // full-ride can leave a negative gap, and hiding that would lie to the
+  // student. netYear1USD stays the clamped "as offered" number.
+  const aidUSD = schUSD;
+  const gapYear1USD = grossYear1USD - aidUSD;
+  const gapNoAidYear1USD = grossYear1USD;
+  const gapIfConditionalFailsUSD = o.conditional ? grossYear1USD : gapYear1USD;
+  const aidConditional = !!o.conditional && (o.scholarshipAmount ?? 0) > 0;
+  const aidRenewable = !!o.scholarshipRenewable;
   return {
     id: o.id, universityId: o.universityId, university: o.university ?? null,
     program: o.program, degree: o.degree, intake: o.intake,
@@ -35,7 +55,11 @@ const serialize = (o: any) => {
     scholarshipName: o.scholarshipName, scholarshipAmount: o.scholarshipAmount,
     scholarshipRenewable: o.scholarshipRenewable, conditional: o.conditional,
     decision: o.decision, decideBy: o.decideBy, notes: o.notes,
-    computed: { grossYear1USD, netYear1USD, netFourYearUSD, visaFundsUSD },
+    computed: {
+      grossYear1USD, netYear1USD, netFourYearUSD, visaFundsUSD,
+      aidUSD, gapYear1USD, gapNoAidYear1USD, gapIfConditionalFailsUSD,
+      aidConditional, aidRenewable,
+    },
     createdAt: o.createdAt, updatedAt: o.updatedAt,
   };
 };
@@ -58,9 +82,40 @@ export async function GET(req: NextRequest) {
   const nextDecision = list
     .filter((o) => o.decision === "pending" && o.decideBy)
     .sort((a, b) => +new Date(a.decideBy!) - +new Date(b.decideBy!))[0] ?? null;
+
+  // Conflicts (Task 21-f) — deterministic: pairs are visited i<j over the
+  // createdAt-ordered list with a seen-set guard (each pair at most once),
+  // per-offer flags in list order, then a stable severity sort and a cap.
+  // Same desk in, same conflicts out — no shuffling between loads.
+  const conflicts: Conflict[] = [];
+  const datedPending = list.filter((o) => o.decision === "pending" && o.decideBy);
+  const seenPair = new Set<string>();
+  for (let i = 0; i < datedPending.length; i++) {
+    for (let j = i + 1; j < datedPending.length; j++) {
+      const a = datedPending[i], b = datedPending[j];
+      const pairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      if (seenPair.has(pairKey)) continue;
+      seenPair.add(pairKey);
+      if (Math.abs(dayNum(a.decideBy!) - dayNum(b.decideBy!)) <= 5) {
+        conflicts.push({ kind: "decision-clash", offerIds: [a.id, b.id], detail: "Two decisions land within 5 days — asking one office for a short extension is normal and safe." });
+      }
+    }
+  }
+  for (const o of list) {
+    if (o.computed.aidConditional) {
+      conflicts.push({ kind: "conditional-aid", offerIds: [o.id], detail: "Conditional scholarship — the money is not yours until the condition is met and the renewal terms are clear." });
+    }
+    if (o.decision === "pending" && !o.decideBy) {
+      conflicts.push({ kind: "no-deadline", offerIds: [o.id], detail: "No decision deadline recorded — add one so nothing sneaks up on you." });
+    }
+  }
+  const severity: Record<ConflictKind, number> = { "decision-clash": 0, "conditional-aid": 1, "no-deadline": 2 };
+  conflicts.sort((x, y) => severity[x.kind] - severity[y.kind]);
+  const cappedConflicts = conflicts.slice(0, 6);
+
   return Response.json({
     offers: list,
-    summary: { cheapestId: cheapest?.id ?? null, richestId: richest?.id ?? null, nextDecisionId: nextDecision?.id ?? null },
+    summary: { cheapestId: cheapest?.id ?? null, richestId: richest?.id ?? null, nextDecisionId: nextDecision?.id ?? null, conflicts: cappedConflicts },
     fx: FX_TO_USD,
     homeCurrency: user.homeCurrency || "",
   });

@@ -2,8 +2,10 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify, awardBadge, touchStreak } from "@/lib/server-utils";
-import { readBody, requiredId } from "@/lib/validate";
+import { readBody, requiredId, boundedTrim } from "@/lib/validate";
 import { limitOr429 } from "@/lib/rate-limit";
+
+const UNI_KINDS = ["review", "question"] as const;
 
 export const runtime = "nodejs";
 
@@ -18,6 +20,7 @@ async function whoami(req: NextRequest) { return currentUserFromRequest(req); }
 const serPost = (p: any, meId: string | null) => ({
   id: p.id, content: p.content, tags: parse<string[]>(p.tags, []), anonymous: p.anonymous,
   isStory: p.isStory, outcome: p.outcome, hue: p.hue, likeCount: p.likeCount, createdAt: p.createdAt,
+  kind: p.kind, universityId: p.universityId,
   author: {
     id: p.anonymous ? "anon" : p.author.id,
     name: p.anonymous ? "Anonymous" : p.author.name,
@@ -38,6 +41,30 @@ export async function GET(req: NextRequest) {
   const tag = sp.get("tag") ?? "";
   const stories = sp.get("stories") === "1";
   const saved = sp.get("saved") === "1";
+
+  // University-scoped branch (R21): reviews + Q&A for one university.
+  // kind=review|question filters to one kind; omitted returns BOTH kinds.
+  // Same serPost contract (anonymous masking, commentCount via _count) —
+  // additive only; the feed modes below are untouched.
+  const universityId = sp.get("universityId") ?? "";
+  if (universityId) {
+    const kindParam = sp.get("kind");
+    const kindFilter = kindParam === "review" || kindParam === "question"
+      ? kindParam
+      : { in: [...UNI_KINDS] };
+    const rows = await db.post.findMany({
+      where: { universityId, kind: kindFilter },
+      include: {
+        author: { select: { id: true, name: true, role: true, avatarHue: true, verified: true, country: true } },
+        likes: me ? { where: { userId: me.id } } : false,
+        bookmarks: me ? { where: { userId: me.id } } : false,
+        _count: { select: { comments: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+    return Response.json({ posts: rows.map((p) => serPost(p, me?.id ?? null)) });
+  }
 
   const posts = await db.post.findMany({
     where: stories ? { isStory: true } : {},
@@ -72,12 +99,28 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const me = await whoami(req);
   if (!me) return Response.json({ error: "Not signed in" }, { status: 401 });
-  // Posts fan out notifications to followers — cap creation velocity.
-  const limited = await limitOr429(req, `u:${me.id}:post`, 30, 60_000);
-  if (limited) return limited;
+  // Body first: the kind determines which limiter applies (feed vs uni review).
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
+  const kind = b.kind === undefined || b.kind === null ? "post" : String(b.kind);
+  if (!['post', 'review', 'question'].includes(kind)) {
+    return Response.json({ error: "kind must be post, review, or question" }, { status: 400 });
+  }
+  const uniId = typeof b.universityId === "string" && b.universityId.trim() ? b.universityId.trim() : null;
+  if ((kind === "review" || kind === "question") && !uniId) {
+    return Response.json({ error: "Reviews and questions must be tied to a university." }, { status: 400 });
+  }
+  if (uniId) {
+    const uni = await db.university.findUnique({ where: { id: uniId } });
+    if (!uni) return Response.json({ error: "University not found" }, { status: 404 });
+  }
+  // Feed posts fan out notifications to followers (30/min); uni reviews and
+  // questions notify nobody and get a tighter 10/hour budget.
+  const limited = kind === "post"
+    ? await limitOr429(req, `u:${me.id}:post`, 30, 60_000)
+    : await limitOr429(req, `u:${me.id}:unireview`, 10, 3600_000);
+  if (limited) return limited;
   const content = String(b.content ?? "").trim();
   if (!content) return Response.json({ error: "Write something first" }, { status: 400 });
   // Duplicate-submit guard: rapid multi-clicks can outrun the client's
@@ -89,6 +132,8 @@ export async function POST(req: NextRequest) {
       authorId: me.id,
       content: content.slice(0, 3000),
       createdAt: { gte: new Date(Date.now() - 15_000) },
+      kind,
+      universityId: uniId, // dedupe within the same surface (feed vs this university)
     },
     include: { author: { select: { id: true, name: true, role: true, avatarHue: true, verified: true, country: true } }, _count: { select: { comments: true } } },
   });
@@ -97,18 +142,21 @@ export async function POST(req: NextRequest) {
     data: {
       authorId: me.id, content: content.slice(0, 3000),
       tags: JSON.stringify((b.tags ?? []).slice(0, 5)),
-      anonymous: !!b.anonymous, isStory: !!b.isStory,
-      outcome: b.outcome ? JSON.stringify(b.outcome) : "",
+      anonymous: !!b.anonymous, isStory: kind === "post" && !!b.isStory,
+      outcome: kind === "post" && b.outcome ? JSON.stringify(b.outcome) : "",
+      kind, universityId: uniId,
       hue: hueFrom(me.id),
     },
     include: { author: { select: { id: true, name: true, role: true, avatarHue: true, verified: true, country: true } }, _count: { select: { comments: true } } },
   });
-  await awardBadge(me.id, b.isStory ? "story-shared" : "first-post");
+  if (kind === "post") await awardBadge(me.id, b.isStory ? "story-shared" : "first-post"); // reviews earn no badge
   await touchStreak(me);
-  // notify followers
-  const followers = await db.follow.findMany({ where: { followingId: me.id } });
-  for (const f of followers.slice(0, 20)) {
-    await notify(f.followerId, "system", `${b.anonymous ? "Someone you follow" : me.name} posted`, content.slice(0, 80), "community");
+  if (kind === "post") {
+    // notify followers — uni reviews/questions stay quiet (too spammy)
+    const followers = await db.follow.findMany({ where: { followingId: me.id } });
+    for (const f of followers.slice(0, 20)) {
+      await notify(f.followerId, "system", `${b.anonymous ? "Someone you follow" : me.name} posted`, content.slice(0, 80), "community");
+    }
   }
   return Response.json({ post: serPost({ ...post, likes: [], bookmarks: [] }, me.id) });
 }
@@ -142,6 +190,21 @@ export async function PATCH(req: NextRequest) {
     if (existing) { await db.bookmark.delete({ where: { id: existing.id } }); return Response.json({ bookmarked: false }); }
     await db.bookmark.create({ data: { postId: post.id, userId: me.id } });
     return Response.json({ bookmarked: true });
+  }
+
+  // Community moderation (R21): report any post — anonymous included (the
+  // authorId is real in the DB even when masked on the wire).
+  if (b.op === "report") {
+    const reason = boundedTrim(b.reason, 300);
+    if (reason.length < 5) {
+      return Response.json({ error: "Tell the moderators a bit more — at least 5 characters." }, { status: 400 });
+    }
+    const limited = await limitOr429(req, `u:${me.id}:report`, 10, 3600_000);
+    if (limited) return limited;
+    await db.report.create({
+      data: { reporterId: me.id, reportedId: post.authorId, reason, context: `post:${post.id}` },
+    });
+    return Response.json({ reported: true });
   }
 
   return Response.json({ error: "Unknown op" }, { status: 400 });

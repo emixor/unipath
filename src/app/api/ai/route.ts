@@ -2,10 +2,10 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, awardBadge } from "@/lib/server-utils";
-import { tryLLM, essayRubric, admissionEstimate, profileAudit, gapAnalysis, interviewBankFor } from "@/lib/ai";
+import { tryLLM, essayRubric, admissionEstimate, profileAudit, gapAnalysis, interviewBankFor, essayBrainstormFallback, whatIfAnalysis, recoDraftFallback, appealDraftFallback, studyPlanFallback } from "@/lib/ai";
 import { toUS4 } from "@/lib/grades";
 import { llmStatus } from "@/lib/ai";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 import { openVault } from "@/lib/vault-crypto";
 import { limitOr429 } from "@/lib/rate-limit";
 
@@ -284,6 +284,170 @@ export async function POST(req: NextRequest) {
       engine: model ? "model" : "heuristic",
       note: "Every field here is a suggestion from your letter — check each number against the official invoice before you trust it.",
     });
+  }
+
+  /* ——— Story mining: brainstorm essay angles from the student's OWN material ——— */
+  if (action === "brainstorm") {
+    const prompt = String(b.prompt ?? "").slice(0, 1200);
+    const usePortfolio = !!b.usePortfolio;
+    const useDocs = !!b.useDocs;
+    const portfolio = usePortfolio
+      ? (await db.portfolioEntry.findMany({ where: { userId: user.id }, take: 6, orderBy: { createdAt: "desc" } })).map((e) => ({
+          title: e.title, kind: e.kind, description: e.description,
+          highlights: parse<string[]>(e.highlights, []).slice(0, 3),
+        }))
+      : [];
+    // Journal excerpts are opt-in per source: nothing leaves the vault unless ticked.
+    const journalNotes: string[] = [];
+    if (useDocs) {
+      const docs = await db.vaultDoc.findMany({ where: { userId: user.id, kind: "essay" }, take: 2, orderBy: { updatedAt: "desc" } });
+      for (const d of docs) {
+        try { journalNotes.push(openVault(d.content).slice(0, 1200)); } catch { /* sealed/unreadable — skip, never fabricate */ }
+      }
+    }
+    if (!prompt.trim() && portfolio.length === 0 && journalNotes.length === 0) {
+      return Response.json({ error: "Paste an essay prompt, or tick at least one source (portfolio / vault drafts) to mine." }, { status: 400 });
+    }
+    const fallback = essayBrainstormFallback({ prompt, portfolio, journalNotes });
+    const raw = await tryLLM([
+      { role: "assistant", content: "You are UniPath's essay story-miner. Given a student's prompt and OPTIONAL excerpts of their own portfolio/notes, propose 4 DISTINCT essay angles. Reply with ONLY a JSON array of objects with keys: angle, why, risk, firstLine, source. HARD RULES: never invent achievements, experiences, or facts — every angle must trace to the provided material or be framed as a question the student must answer from their life; never write essay paragraphs, only angle descriptions; keep 'source' honest ('the prompt', 'portfolio: <title>', 'your draft excerpt', or 'a question for you'). Max 60 words per field." },
+      { role: "user", content: JSON.stringify({ prompt: prompt.slice(0, 600), portfolio, journalExcerpts: journalNotes.map((n) => n.slice(0, 500)) }) },
+    ]);
+    let angles = fallback.angles;
+    let engine = "heuristic";
+    if (raw) {
+      try {
+        const arr = JSON.parse(raw.replace(/^```(?:json)?|```$/g, "").trim());
+        if (Array.isArray(arr) && arr.length >= 2 && arr.every((a: any) => a && typeof a.angle === "string")) {
+          angles = arr.slice(0, 4).map((a: any) => ({
+            angle: String(a.angle).slice(0, 300), why: String(a.why ?? "").slice(0, 300),
+            risk: String(a.risk ?? "").slice(0, 300), firstLine: String(a.firstLine ?? "").slice(0, 300),
+            source: String(a.source ?? "the prompt").slice(0, 120),
+          }));
+          engine = "model";
+        }
+      } catch { /* not JSON — heuristic angles stand */ }
+    }
+    const result = { angles, engine, sources: { portfolio: usePortfolio, vaultDrafts: useDocs, excerptCount: journalNotes.length }, note: fallback.note };
+    await db.aiSession.create({ data: { userId: user.id, kind: "brainstorm", title: `Story mining — ${prompt.slice(0, 40) || "from your material"}`, input: JSON.stringify({ promptLength: prompt.length, sources: result.sources }), output: JSON.stringify(result), engine } });
+    await awardBadge(user.id, "story-miner");
+    return Response.json(result);
+  }
+
+  /* ——— What-if simulator: sandbox the estimate, adopt nothing automatically ——— */
+  if (action === "whatif") {
+    const uniId = String(b.universityId ?? "");
+    const uni = uniId ? await db.university.findUnique({ where: { id: uniId } }).catch(() => null) : null;
+    const changes = Array.isArray(b.changes) ? b.changes.slice(0, 6) : [];
+    if (!uni) return Response.json({ error: "Pick a university to simulate against." }, { status: 400 });
+    if (!changes.length) return Response.json({ error: "Adjust at least one thing — that's the point of a what-if." }, { status: 400 });
+
+    const grades = parse<any>(user.grades, {});
+    const tests = parse<any[]>(user.tests, []);
+    const baseGpa4 = grades.value ? toUS4(grades.system ?? "pct", grades.value) : 2.5;
+    const baseSat = tests.find((t) => t.exam === "SAT")?.score ?? 0;
+    const baseIelts = tests.find((t) => /IELTS|TOEFL|DET/i.test(t.exam))?.score ?? 0;
+    const mk = (gpa4: number, sat: number, ielts: number, portfolioCount: number) => ({
+      gpa4, sat, ielts, portfolioCount,
+      essaysReady: profile.docCount > 0,
+      targetRank: uni.ranking ?? 50, acceptanceRate: uni.acceptanceRate ?? null,
+      avgGpa: uni.avgGpa ?? 3.5, avgSat: uni.avgSat ?? 0,
+      testOptional: (parse<string[]>(uni.tests ?? "[]", []) ?? []).some((t) => /optional/i.test(t)),
+    });
+    const allowed = new Set(["gpa", "sat", "ielts", "portfolio", "budget", "country"]);
+    const clean: { field: string; from: string; to: string }[] = [];
+    let gpa4 = baseGpa4, sat = baseSat, ielts = baseIelts, portfolioCount = profile.portfolioCount;
+    for (const c of changes) {
+      const field = String(c?.field ?? "");
+      if (!allowed.has(field)) continue;
+      const to = String(c?.to ?? "").slice(0, 60);
+      const from = String(c?.from ?? "").slice(0, 60);
+      if (!to) continue;
+      if (field === "gpa") { const v = Number(to); if (Number.isFinite(v) && v > 0) { gpa4 = Math.max(0, Math.min(4, v > 4.5 ? toUS4("pct", v) : v)); } }
+      if (field === "sat") { const v = Number(to); if (Number.isFinite(v)) sat = Math.max(400, Math.min(1600, v)); }
+      if (field === "ielts") { const v = Number(to); if (Number.isFinite(v)) ielts = Math.max(0, Math.min(9, v)); }
+      if (field === "portfolio") { const v = Number(to); if (Number.isFinite(v)) portfolioCount = Math.max(0, Math.min(20, v)); }
+      clean.push({ field, from, to });
+    }
+    if (!clean.length) return Response.json({ error: "None of those adjustments were valid." }, { status: 400 });
+    const scenario = { label: clean.map((c) => `${c.field}: ${c.from || "—"} → ${c.to}`).join("; ").slice(0, 140), changes: clean };
+    const h = whatIfAnalysis(mk(baseGpa4, baseSat, baseIelts, profile.portfolioCount), mk(gpa4, sat, ielts, portfolioCount), scenario);
+    const narrative = await tryLLM([
+      { role: "assistant", content: "You are UniPath's counselor running a what-if simulation. Given before/after explained estimates and the changes, write 80 honest words: what the change moves, what it costs (time, money, focus), and whether it is worth it. Never state a probability increase. Never promise admission." },
+      { role: "user", content: JSON.stringify({ university: uni.name, changes: clean, before: h.before, after: h.after, factors: h.factors }) },
+    ]);
+    const result = { ...h, narrative, university: uni.name, engine: narrative ? "model" : "heuristic" };
+    await db.aiSession.create({ data: { userId: user.id, kind: "whatif", title: `What-if — ${uni.name}`, input: JSON.stringify({ universityId: uni.id, changes: clean }), output: JSON.stringify(result), engine: result.engine } });
+    await awardBadge(user.id, "scenario-thinker");
+    return Response.json(result);
+  }
+
+  /* ——— Recommender drafts: copy-and-edit, nothing is ever sent ——— */
+  if (action === "reco-draft") {
+    const kind = ["ask", "follow-up", "thank-you"].includes(String(b.kind)) ? (String(b.kind) as "ask" | "follow-up" | "thank-you") : "ask";
+    const recommenderName = String(b.recommenderName ?? "").trim().slice(0, 80);
+    if (!recommenderName) return Response.json({ error: "Who is the recommender? Give a name so the draft addresses a person." }, { status: 400 });
+    const input = {
+      kind,
+      recommenderName,
+      program: String(b.program ?? user.field ?? "my program").slice(0, 100),
+      deadline: b.deadline ? String(b.deadline) : null,
+      specificReason: String(b.specificReason ?? "").trim().slice(0, 400) || "they taught me recently and saw my work up close",
+    };
+    const fallbackText = recoDraftFallback(input);
+    const raw = await tryLLM([
+      { role: "assistant", content: `You are helping a student draft an email to a recommender (${kind}). Keep it short, warm, specific and honest — 120 words max. Use ONLY these facts; if a fact is missing use a [bracketed placeholder] instead of inventing one. HARD RULE: this is a draft for the student to edit and send themselves — add no sentence claiming it was reviewed by anyone.` },
+      { role: "user", content: JSON.stringify(input) },
+    ]);
+    const draft = raw && raw.length > 80 ? raw.slice(0, 3000) : fallbackText;
+    const result = { kind, draft, engine: raw && raw.length > 80 ? "model" : "heuristic", note: "A draft for you to edit and send yourself. UniPath never sends anything on your behalf — and never will." };
+    await db.aiSession.create({ data: { userId: user.id, kind: "reco", title: `Recommender ${kind} — ${recommenderName}`, input: JSON.stringify({ kind, recommenderName }), output: JSON.stringify(result), engine: result.engine } });
+    return Response.json(result);
+  }
+
+  /* ——— Financial-aid appeal draft: grounded in the student's real offer ——— */
+  if (action === "appeal-draft") {
+    const offerId = requiredId(b.offerId);
+    if (!offerId) return Response.json({ error: "Which offer is this appeal about?" }, { status: 400 });
+    const offer = await db.offer.findUnique({ where: { id: offerId }, include: { university: { select: { name: true } } } }).catch(() => null);
+    if (!offer || offer.userId !== user.id) return Response.json({ error: "Offer not found in your Decision Desk." }, { status: 404 });
+    const newInformation = String(b.newInformation ?? "").trim().slice(0, 1500);
+    if (newInformation.length < 20) return Response.json({ error: "Describe what has changed — the aid office needs a concrete reason (20+ characters)." }, { status: 400 });
+    const tone: "warm" | "factual" = String(b.tone) === "factual" ? "factual" : "warm";
+    const aid = offer.scholarshipAmount ? `${offer.scholarshipName ?? "A scholarship"} of ${offer.scholarshipAmount} ${offer.currency}/yr${offer.scholarshipRenewable ? " (renewable)" : " (not marked renewable)"}${offer.conditional ? ", conditional" : ""}` : "No scholarship is part of the current package";
+    const summary = `Offer: ${offer.program} at ${offer.university?.name ?? "the university"} · tuition ${offer.tuition} ${offer.currency}/yr · ${aid}`;
+    const input = { universityName: offer.university?.name ?? "the university", offerOrAidSummary: summary, newInformation, tone };
+    const fallbackText = appealDraftFallback(input);
+    const raw = await tryLLM([
+      { role: "assistant", content: "You are helping a student draft a financial-aid appeal email. Warm but factual, 150 words max. Use ONLY the facts provided; use [bracketed placeholders] for anything missing; never invent policy details, never promise outcomes, never invent deadlines." },
+      { role: "user", content: JSON.stringify(input) },
+    ]);
+    const draft = raw && raw.length > 80 ? raw.slice(0, 3500) : fallbackText;
+    const result = { draft, engine: raw && raw.length > 80 ? "model" : "heuristic", note: "Draft only — you send it yourself after checking every figure against the official invoice." };
+    await db.aiSession.create({ data: { userId: user.id, kind: "appeal", title: `Aid appeal — ${offer.university?.name ?? offer.id}`, input: JSON.stringify({ offerId, tone }), output: JSON.stringify(result), engine: result.engine } });
+    return Response.json(result);
+  }
+
+  /* ——— Test-prep planner: weekly skeleton anchored to the student's exam ——— */
+  if (action === "study-plan") {
+    const exam = String(b.exam ?? "").trim().slice(0, 60);
+    if (!exam) return Response.json({ error: "Which exam are you planning for?" }, { status: 400 });
+    const examDate = b.examDate ? String(b.examDate) : null;
+    if (examDate && !/^\d{4}-\d{2}-\d{2}/.test(examDate)) return Response.json({ error: "Exam date must be a valid date." }, { status: 400 });
+    const weeks = Math.max(2, Math.min(24, Number(b.weeks ?? 8) || 8));
+    const weakAreas = Array.isArray(b.weakAreas) ? b.weakAreas.slice(0, 5).map((w: any) => String(w).slice(0, 60)) : [];
+    const input = {
+      exam, targetScore: String(b.targetScore ?? "").slice(0, 40) || "beat your last score",
+      examDate, weeks, weakAreas, currentScore: b.currentScore ? String(b.currentScore).slice(0, 40) : null,
+    };
+    const h = studyPlanFallback(input);
+    const narrative = await tryLLM([
+      { role: "assistant", content: "You are UniPath's study coach. Given a weekly prep skeleton, write 80 words of honest coaching: how to keep the plan alive (error log, mocks, rest), and one warning about overloading. Never invent practice questions or materials." },
+      { role: "user", content: JSON.stringify({ exam: input.exam, weeks, weakAreas: input.weakAreas, plan: h.schedule.slice(0, 6) }) },
+    ]);
+    const result = { ...h, narrative, engine: narrative ? "model" : "heuristic" };
+    await db.aiSession.create({ data: { userId: user.id, kind: "studyplan", title: `Study plan — ${exam} (${weeks}w)`, input: JSON.stringify(input), output: JSON.stringify(result), engine: result.engine } });
+    return Response.json(result);
   }
 
   return Response.json({ error: "Unknown action" }, { status: 400 });

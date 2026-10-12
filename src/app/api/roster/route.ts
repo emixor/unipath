@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { parse } from "@/lib/server-utils";
-import { readBody, requiredId, dateOr400 } from "@/lib/validate";
+import { parse, notify } from "@/lib/server-utils";
+import { readBody, requiredId, dateOr400, boundedTrim } from "@/lib/validate";
+import { limitOr429 } from "@/lib/rate-limit";
 import { computeCaseloadReadiness, type CaseloadReadinessRow } from "@/lib/caseload-readiness";
 import type { ReadinessUniversity } from "@/lib/readiness";
 
@@ -64,6 +65,59 @@ export async function GET(req: NextRequest) {
       },
     });
     return Response.json({ reports });
+  }
+
+  // ——— Cohort aggregates (MIN-CELL RULE) ———
+  // Caseload-level numbers only when the caseload is big enough that no
+  // individual can be re-identified from an average. Below 5 students the
+  // server refuses to compute anything at all — the absence IS the feature,
+  // so the client never has to trust itself to hide a number.
+  if (req.nextUrl.searchParams.get("cohort") === "1") {
+    const links = await db.rosterLink.findMany({
+      where: { counselorId: user.id },
+      select: { studentId: true, flag: true },
+    });
+    // (counselorId, studentId) is unique — but dedupe anyway so the privacy
+    // guarantee holds even if the constraint ever changes.
+    const studentIds = [...new Set(links.map((l) => l.studentId))];
+    const n = studentIds.length;
+    if (n < 5) return Response.json({ enough: false, n });
+
+    const now = new Date();
+    const [apps, tasks, rosterUsers] = await Promise.all([
+      db.application.findMany({
+        where: { userId: { in: studentIds } },
+        select: { status: true, decision: true, deadline: true },
+      }),
+      db.task.findMany({ where: { userId: { in: studentIds } }, select: { done: true, due: true } }),
+      db.user.findMany({ where: { id: { in: studentIds } }, select: { streakCount: true } }),
+    ]);
+
+    const stageDistribution: Record<string, number> = {};
+    for (const a of apps) stageDistribution[a.status] = (stageDistribution[a.status] ?? 0) + 1;
+    // "Submitted" matches the per-student desk stats: status submitted, or a
+    // decision already recorded (a decided application was once submitted).
+    const submitted = apps.filter((a) => a.status === "submitted" || a.status === "decision").length;
+    const missedDeadlines = apps.filter(
+      (a) => a.deadline && a.deadline.getTime() < now.getTime() && a.status !== "submitted" && a.status !== "decision",
+    ).length;
+    const openTasks = tasks.filter((t) => !t.done).length;
+    const overdueTasks = tasks.filter((t) => !t.done && t.due && t.due.getTime() < now.getTime()).length;
+    const flagCounts = {
+      watch: links.filter((l) => l.flag === "watch").length,
+      risk: links.filter((l) => l.flag === "risk").length,
+      celebrate: links.filter((l) => l.flag === "celebrate").length,
+    };
+    const avgStreak = rosterUsers.length
+      ? +(rosterUsers.reduce((s, u) => s + u.streakCount, 0) / rosterUsers.length).toFixed(1)
+      : 0;
+    const submittedRate = apps.length ? Math.round((submitted / apps.length) * 1000) / 10 : 0;
+
+    return Response.json({
+      enough: true, n, stageDistribution, submittedRate,
+      offers: apps.filter((a) => a.decision === "offer").length,
+      missedDeadlines, openTasks, overdueTasks, flagCounts, avgStreak,
+    });
   }
 
   // ——— Per-student digest export (counselor work product) ———
@@ -447,6 +501,25 @@ export async function POST(req: NextRequest) {
     if (!link) link = await db.rosterLink.create({ data: { counselorId: user.id, studentId: b.studentId } });
     const updated = await db.rosterLink.update({ where: { id: link.id }, data: { flag: b.flag } });
     return Response.json({ link: { id: updated.id, flag: updated.flag } });
+  }
+
+  // Broadcast announcement (counselor → their caseload). One notification per
+  // DISTINCT linked student, kind "announce", ref "dashboard"; the counselor
+  // themself is never notified. Rate-limited hard: 5 sends per hour.
+  if (b.action === "announce") {
+    const limited = await limitOr429(req, `u:${user.id}:announce`, 5, 3_600_000);
+    if (limited) return limited;
+    const title = boundedTrim(b.title, 120);
+    const body = boundedTrim(b.body, 600);
+    if (title.length < 4 || body.length < 4) {
+      return Response.json({ error: "Title and body each need at least 4 characters (max 120 and 600)." }, { status: 400 });
+    }
+    const links = await db.rosterLink.findMany({ where: { counselorId: user.id }, select: { studentId: true } });
+    const studentIds = [...new Set(links.map((l) => l.studentId))];
+    for (const sid of studentIds) {
+      await notify(sid, "announce", title, body, "dashboard");
+    }
+    return Response.json({ sent: studentIds.length });
   }
 
   // UX-001 moderation: resolve/dismiss an abuse report. Status-only mutation.

@@ -70,10 +70,18 @@ export async function GET(req: NextRequest) {
   }
 
   // 1) Deadline proximity — the irreplaceable clock.
+  // BUG-1 (R21 QA): the student's OWN deadline wins; published intake
+  // deadlines are only a fallback (and are labeled as such).
   for (const a of apps) {
     if (a.status === "submitted" || a.status === "decision") continue;
-    const dls = parse<{ date: string }[]>(a.university.deadlines, []);
-    const next = dls.map((d) => d.date).sort()[0];
+    const own = a.deadline ? a.deadline.toISOString().slice(0, 10) : null;
+    let next = own;
+    let published = false;
+    if (!next) {
+      const dls = parse<{ date: string }[]>(a.university.deadlines, []);
+      next = dls.map((d) => d.date).sort()[0] ?? null;
+      published = !!next;
+    }
     if (!next) continue;
     const days = Math.ceil((Date.parse(next) - Date.now()) / DAY);
     if (Number.isNaN(days) || days < 0 || days > 120) continue;
@@ -83,7 +91,9 @@ export async function GET(req: NextRequest) {
       title: `${a.university.name} deadline in ${days} ${days === 1 ? "day" : "days"}`,
       detail: a.status === "shortlisted" ? "Still shortlisted — decide soon or move it out of the way." : `Status: ${a.status}. Close the remaining gaps.`,
       score: urgency,
-      reason: `Deadline ${next} — ${days} days out (a clock, not a guess).`,
+      reason: published
+        ? `Published intake deadline ${next} — ${days} days out. Set your own date in the Command Center to make this yours.`
+        : `Deadline ${next} — ${days} days out (a clock, not a guess).`,
       ref: "applications",
       due: next,
     });

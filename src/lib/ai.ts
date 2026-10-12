@@ -224,5 +224,241 @@ export function interviewBankFor(slugOrName: string) {
   return { bank: INTERVIEW_BANK.default, specific: false };
 }
 
+/* ————————————— New engines (R21 features) ————————————— */
+
+export interface BrainstormInput {
+  prompt: string;
+  portfolio: { title: string; kind: string; description: string; highlights: string[] }[];
+  journalNotes: string[]; // vault doc excerpts the student explicitly opted in
+}
+
+/**
+ * Story-mining for essays. Returns 4 honest angles derived from the student's
+ * OWN material (or the prompt alone if nothing was opted in). Never invents
+ * achievements — each angle must map to a source the student provided, or be
+ * explicitly framed as a question for the student to answer.
+ */
+export function essayBrainstormFallback(i: BrainstormInput) {
+  const angles: { angle: string; why: string; risk: string; firstLine: string; source: string }[] = [];
+  const p = i.prompt.trim() || "an essay prompt you'll paste in";
+
+  for (const e of i.portfolio.slice(0, 2)) {
+    angles.push({
+      angle: `The ${e.title} story, told through the smallest concrete moment in it — not the award.`,
+      why: `You have documented evidence (${e.kind}) with specifics: ${(e.highlights[0] ?? e.description).slice(0, 90)}. Specific moments beat summary claims.`,
+      risk: "Recounting the whole project chronologically instead of zooming into one decision.",
+      firstLine: `Start mid-scene: the exact moment during ${e.title} when something did not go as planned.`,
+      source: `Portfolio entry: ${e.title}`,
+    });
+  }
+  for (const n of i.journalNotes.slice(0, 1)) {
+    angles.push({
+      angle: "The turning point hiding in your own notes.",
+      why: "Your vault draft contains a passage where you reconsider something — reconsideration is the engine of memorable essays.",
+      risk: "Editing yourself before the reader gets to be surprised.",
+      firstLine: "Open with the belief you used to hold, in one sentence, before you knew better.",
+      source: "Your saved draft (excerpt you opted in)",
+    });
+  }
+  angles.push({
+    angle: `Answer "${p.slice(0, 80)}" with a question you still hold about your field.`,
+    why: "Admissions readers remember curiosity with evidence more than certainty without it.",
+    risk: "Sounding evasive — pair the open question with one thing you HAVE done about it.",
+    firstLine: "Name the question in plain words, then show the messiest step you took toward it.",
+    source: "The prompt itself",
+  });
+  angles.push({
+    angle: "A quiet contrast: two communities you belong to that rarely meet.",
+    why: "Contrast creates insight without bragging; it shows perspective instead of claiming it.",
+    risk: "Clichéd 'two worlds' framing — ground both sides in one specific detail each.",
+    firstLine: "Describe one small ritual from each side, back to back, and let the reader feel the gap.",
+    source: "Your profile (country, field, activities)",
+  });
+
+  return {
+    engine: "heuristic" as const,
+    angles: angles.slice(0, 4),
+    note: "These are yours to break. The essay must remain yours — UniPath will not draft it. Anything above that isn't grounded in your own material is a question to answer, not a fact to use.",
+  };
+}
+
+export interface WhatIfScenario {
+  label: string; // e.g. "Retake SAT (+80)"
+  changes: { field: string; from: string; to: string }[];
+  note?: string;
+}
+
+/**
+ * What-if simulator (heuristic core). Reuses the same factor logic as
+ * admissionEstimate but compares CURRENT vs SIMULATED inputs and reports the
+ * DELTA as a directional read ("readiness shifts up one band-ish") — never a
+ * fabricated probability increase. All numbers come from the student's real
+ * profile and the university record.
+ */
+export function whatIfAnalysis(cur: EstimateInput, sim: EstimateInput, scenario: WhatIfScenario) {
+  const a = admissionEstimate(cur);
+  const b = admissionEstimate(sim);
+  const dMid = b.band.mid - a.band.mid;
+  const moves: string[] = [];
+
+  if (dMid > 8) moves.push("Readiness shifts meaningfully upward on the gauges that drive the estimate.");
+  else if (dMid > 3) moves.push("Readiness edges upward — real, but not decisive on its own.");
+  else if (dMid < -8) moves.push("The estimate would drop noticeably — this change trades strength away.");
+  else if (dMid < -3) moves.push("A small step back on the gauges; check what it frees up in time first.");
+  else moves.push("Roughly neutral on the gauges — the value here is time or narrative, not numbers.");
+
+  const factors = b.factors.map((f, idx) => {
+    const before = a.factors[idx]?.note ?? "";
+    return { name: f.name, before, after: f.note, delta: f.delta - (a.factors[idx]?.delta ?? 0) };
+  }).filter((f) => Math.abs(f.delta) > 0.5);
+
+  const actions: string[] = [];
+  for (const c of scenario.changes) {
+    if (c.field === "sat" && Number(c.to) > Number(c.from || 0)) actions.push(`Schedule a retake cycle to reach ~${c.to} SAT: 8 weeks, 2 mock tests, one weak-area block per week.`);
+    if (c.field === "gpa" ) actions.push("GPA moves slowly — protect it with a realistic term plan rather than heroic last months.");
+    if (c.field === "portfolio") actions.push("Go deeper on one existing commitment rather than adding a shallow new one.");
+    if (c.field === "budget") actions.push("Re-run the funding scenarios on the Decision Desk with this budget — cheap list, expensive mistake.");
+    if (c.field === "country") actions.push("Check visa + total-cost implications for the new country in the Atlas before committing.");
+  }
+  if (!actions.length) actions.push("No checklist change needed — adopt the scenario and keep the current plan moving.");
+
+  return {
+    engine: "heuristic" as const,
+    scenario: scenario.label,
+    before: a.band,
+    after: b.band,
+    shift: dMid,
+    shiftRead: moves[0],
+    factors,
+    actions,
+    disclaimer: "A directional read from the same explained-estimate math as the Estimate tool — what changes if the change were true. Nothing here predicts an outcome, and adopting a scenario never edits your real profile until you do.",
+  };
+}
+
+export interface RecoDraftInput {
+  kind: "ask" | "follow-up" | "thank-you";
+  recommenderName: string;
+  program: string;
+  deadline?: string | null;
+  specificReason: string; // one concrete thing, from the student
+}
+
+/** Recommender-request drafts. Draft-only: nothing is ever sent. */
+export function recoDraftFallback(i: RecoDraftInput) {
+  const d = i.deadline ? new Date(i.deadline).toLocaleDateString("en-US", { month: "long", day: "numeric" }) : "the deadline";
+  if (i.kind === "ask") {
+    return `Subject: Recommendation request — ${i.program}
+
+Dear ${i.recommenderName},
+
+Would you be willing to write a recommendation for my application to ${i.program}? The deadline is ${d}, and the form takes about 15 minutes online.
+
+I'm asking you specifically because ${i.specificReason}. If it helps, I can send a one-page summary of what I did in your class and what I'm hoping to study.
+
+Of course, if the timing doesn't work, I completely understand — a quick no now is far better than a rushed letter later.
+
+Thank you either way,
+[Your name]`;
+  }
+  if (i.kind === "follow-up") {
+    return `Subject: Gentle reminder — recommendation for ${i.program}
+
+Dear ${i.recommenderName},
+
+A small nudge on the recommendation for ${i.program} — it's due ${d}. I know the term is busy; if anything about the form is unclear I'm happy to help.
+
+If the timing no longer works for you, just tell me straight — I'd rather adjust plans than pressure you.
+
+Thank you,
+[Your name]`;
+  }
+  return `Subject: Thank you
+
+Dear ${i.recommenderName},
+
+Thank you for the recommendation for ${i.program}. I know these take real time and thought, and I don't take that for granted.
+
+${i.specificReason ? `Your class is where ${i.specificReason} — that's exactly the direction I want to keep going in.` : ""}
+
+I'll keep you posted on how it goes.
+
+With thanks,
+[Your name]`;
+}
+
+export interface AppealDraftInput {
+  universityName: string;
+  offerOrAidSummary: string; // what the student received
+  newInformation: string; // the student's actual reason
+  tone: "warm" | "factual";
+}
+
+/** Financial-aid appeal draft. Draft-only; never auto-sent; never fabricates. */
+export function appealDraftFallback(i: AppealDraftInput) {
+  return `Subject: Financial aid review request — ${i.universityName}
+
+Dear Financial Aid Office,
+
+I am writing to ask whether my aid package for ${i.universityName} could be reviewed in light of new information.
+
+Current situation: ${i.offerOrAidSummary}
+
+What has changed: ${i.newInformation}
+
+I remain very excited about ${i.universityName} — ${i.tone === "warm" ? "of all my options it is the one I would choose without hesitation" : "it is my first choice academically"}. If there is a form, an appeal process, or additional documentation you need from me, I will provide it promptly.
+
+Thank you for your time and consideration.
+
+Respectfully,
+[Your name]
+[Student ID, if assigned]`;
+}
+
+export interface StudyPlanInput {
+  exam: string;
+  targetScore: string;
+  examDate?: string | null;
+  weeks: number; // clamp 2..24
+  weakAreas: string[];
+  currentScore?: string | null;
+}
+
+/** Weekly study plan skeleton — planner, not a question bank. */
+export function studyPlanFallback(i: StudyPlanInput) {
+  const weeks = Math.max(2, Math.min(24, i.weeks || 8));
+  const blocksPerWeek = weeks > 12 ? 4 : 5;
+  const weak = i.weakAreas.filter(Boolean);
+  const rows: { week: string; focus: string; checks: string }[] = [];
+  const phase = (w: number) => (w <= Math.ceil(weeks / 3) ? "Foundation" : w <= Math.ceil((2 * weeks) / 3) ? "Practice" : "Sharpen");
+  for (let w = 1; w <= weeks; w++) {
+    const focus =
+      phase(w) === "Foundation"
+        ? weak.length
+          ? `Rebuild core skills in ${weak[w % weak.length]}; learn the test's format cold`
+          : "Diagnose the format; build vocabulary/core skills; short daily drills"
+        : phase(w) === "Practice"
+          ? "Timed section practice; error log every session; review wrong answers until you can explain why"
+          : w === weeks
+            ? "Full mock under real conditions; light review; logistics (route, ID, sleep)"
+            : "Mixed timed sets; attack the two weakest error patterns from your log";
+    rows.push({
+      week: `Week ${w} · ${phase(w)}`,
+      focus,
+      checks: `${blocksPerWeek} × 45–90 min blocks · 1 error-log review · ${phase(w) === "Sharpen" ? "1 full timed mock" : "1 section mock"}`,
+    });
+  }
+  return {
+    engine: "heuristic" as const,
+    exam: i.exam,
+    target: i.targetScore,
+    weeks,
+    schedule: rows,
+    note: i.examDate
+      ? `Plan anchored to your exam date (${new Date(i.examDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}). Registration reminder will be set as ${i.exam === "IELTS" ? "3" : "4"}+ weeks ahead — assumed lead, verify the official cutoff.`
+      : "No exam date set yet — pick one after confirming on the official page, then the registration reminder lands automatically.",
+    disclaimer: "A planning skeleton, not a question bank — content comes from your own materials and official practice tests. Adjust the weekly load to your real schedule; consistency beats intensity.",
+  };
+}
+
 function clamp10(v: number) { return Math.max(2, Math.min(9.5, v)); }
 function clampN(v: number, lo: number, hi: number) { return Math.max(lo, Math.min(hi, v)); }

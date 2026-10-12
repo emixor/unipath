@@ -67,6 +67,14 @@ export function serializeUniversity(u: any) {
     deadlines: parse<{ intake: string; date: string; note: string }[]>(u.deadlines, []),
     tests: parse<string[]>(u.tests, []),
     changeLog: parse<{ date: string; summary: string; fields: string[] }[]>(u.changeLog, []),
+    // Fee provenance block (R21): null fee = not in the record — UI must show
+    // "check the official page", never a guessed number.
+    fee: {
+      applicationFeeUSD: u.applicationFeeUSD ?? null,
+      waiverNote: u.feeWaiverNote ?? "",
+      source: u.feeSource ?? "",
+      verifiedAt: u.feeVerifiedAt ?? null,
+    },
   };
   // Feature A (Data Trust & Staleness Engine): every served record carries an
   // explainable trust classification — freshness tier, confidence, warnings —
@@ -98,5 +106,6 @@ export function serializeUser(u: User, full = false) {
     visibility: parse<Record<string, string>>(u.visibility, {}),
     accent: u.accent, density: u.density, reducedMotion: u.reducedMotion,
     focusMode: u.focusMode, anonDefault: u.anonDefault, quietHours: parse<any>(u.quietHours, {}),
+    notifCats: parse<any>(u.notifCats, {}),
   };
 }

@@ -1,12 +1,49 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { awardBadge } from "@/lib/server-utils";
+import { awardBadge, parse } from "@/lib/server-utils";
 import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
 const STATUSES = ["shortlisted", "researching", "progress", "submitted", "decision"];
+
+// R21-g fee honesty: the four legal fee states, and the university columns the
+// client needs to render fees without inventing them. null applicationFeeUSD
+// means "not in the record" — the UI must show "check the official page",
+// never $0 or a guessed number.
+const FEE_STATUSES = ["unpaid", "paid", "waiver-requested", "waived"];
+const UNI_SELECT = {
+  name: true,
+  country: true,
+  city: true,
+  slug: true,
+  deadlines: true,
+  applicationFeeUSD: true,
+  feeWaiverNote: true,
+  feeSource: true,
+  feeVerifiedAt: true,
+};
+
+// Same shape serializeUniversity emits for universities: parsed deadlines plus
+// a `fee` provenance block on every application's university.
+function serializeApplication(a: any) {
+  return {
+    ...a,
+    university: a.university
+      ? {
+          ...a.university,
+          deadlines: parse<{ intake: string; date: string; note: string }[]>(a.university.deadlines, []),
+          fee: {
+            applicationFeeUSD: a.university.applicationFeeUSD ?? null,
+            waiverNote: a.university.feeWaiverNote ?? "",
+            source: a.university.feeSource ?? "",
+            verifiedAt: a.university.feeVerifiedAt ?? null,
+          },
+        }
+      : a.university,
+  };
+}
 
 async function me(req: NextRequest) {
   const user = await currentUserFromRequest(req);
@@ -19,10 +56,10 @@ export async function GET(req: NextRequest) {
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
   const items = await db.application.findMany({
     where: { userId: user.id },
-    include: { university: { select: { name: true, country: true, city: true, slug: true } } },
+    include: { university: { select: UNI_SELECT } },
     orderBy: [{ priority: "asc" }, { updatedAt: "desc" }],
   });
-  return Response.json({ applications: items });
+  return Response.json({ applications: items.map(serializeApplication) });
 }
 
 export async function POST(req: NextRequest) {
@@ -34,6 +71,9 @@ export async function POST(req: NextRequest) {
   if (!b.universityId || !b.program) return Response.json({ error: "University and program are required" }, { status: 400 });
   const uni = await db.university.findUnique({ where: { id: b.universityId } });
   if (!uni) return Response.json({ error: "That university doesn't exist in the Atlas" }, { status: 400 });
+  if (b.feeStatus !== undefined && !FEE_STATUSES.includes(b.feeStatus)) {
+    return Response.json({ error: "feeStatus must be one of: unpaid, paid, waiver-requested, waived" }, { status: 400 });
+  }
   let deadline: Date | null = null;
   const badDate = dateOr400(b.deadline, (d) => { deadline = d; });
   if (badDate) return badDate;
@@ -42,13 +82,14 @@ export async function POST(req: NextRequest) {
       userId: user.id, universityId: b.universityId, program: b.program,
       degree: b.degree ?? "bachelor", intake: b.intake ?? "Fall 2026",
       status: STATUSES.includes(b.status) ? b.status : "shortlisted",
+      feeStatus: FEE_STATUSES.includes(b.feeStatus) ? b.feeStatus : undefined,
       deadline, notes: b.notes ?? "",
       priority: Number(b.priority ?? 9),
     },
-    include: { university: { select: { name: true, country: true, city: true, slug: true } } },
+    include: { university: { select: UNI_SELECT } },
   });
   await awardBadge(user.id, "first-application");
-  return Response.json({ application: app });
+  return Response.json({ application: serializeApplication(app) });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -69,13 +110,19 @@ export async function PATCH(req: NextRequest) {
   if (b.priority !== undefined) data.priority = Number(b.priority);
   if (b.deadline !== undefined) { const bad = dateOr400(b.deadline, (d) => { data.deadline = d; }); if (bad) return bad; }
   if (b.intake !== undefined) data.intake = b.intake;
-  const app = await db.application.update({ where: { id }, data, include: { university: { select: { name: true, country: true, city: true, slug: true } } } });
+  if (b.feeStatus !== undefined) {
+    if (!FEE_STATUSES.includes(b.feeStatus)) {
+      return Response.json({ error: "feeStatus must be one of: unpaid, paid, waiver-requested, waived" }, { status: 400 });
+    }
+    data.feeStatus = b.feeStatus;
+  }
+  const app = await db.application.update({ where: { id }, data, include: { university: { select: UNI_SELECT } } });
   if (b.status === "submitted") await awardBadge(user.id, "submitted-first");
   if (b.decision === "offer") {
     await awardBadge(user.id, "first-offer");
     await db.notification.create({ data: { userId: user.id, kind: "system", title: "Offer recorded!", body: `${app.university.name} — celebrate, then compare offers in the Atlas.`, ref: "applications" } });
   }
-  return Response.json({ application: app });
+  return Response.json({ application: serializeApplication(app) });
 }
 
 export async function DELETE(req: NextRequest) {

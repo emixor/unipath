@@ -15,6 +15,7 @@ import { ScholarshipsView } from "@/components/views/scholarships";
 import { ApplicationsView } from "@/components/views/applications";
 import { DocumentsView } from "@/components/views/documents";
 import { RoadmapView } from "@/components/views/roadmap";
+import { PlannerView } from "@/components/views/planner";
 import { CounselorView } from "@/components/views/counselor";
 import { PortfolioView } from "@/components/views/portfolio";
 import { OffersView } from "@/components/views/offers";
@@ -45,6 +46,7 @@ export function UniPath() {
             examTimeline: typeof r.user.examTimeline === "string" ? JSON.parse(r.user.examTimeline || "[]") : r.user.examTimeline ?? [],
             visibility: typeof r.user.visibility === "string" ? JSON.parse(r.user.visibility || "{}") : r.user.visibility ?? {},
             quietHours: typeof r.user.quietHours === "string" ? JSON.parse(r.user.quietHours || "{}") : r.user.quietHours ?? {},
+            notifCats: typeof r.user.notifCats === "string" ? JSON.parse(r.user.notifCats || "{}") : r.user.notifCats ?? {},
             targetCountries: typeof r.user.targetCountries === "string" ? JSON.parse(r.user.targetCountries || "[]") : r.user.targetCountries ?? [],
           });
         } else setUser(null);
@@ -81,6 +83,7 @@ export function UniPath() {
       case "roster": return <RosterView />;
       case "documents": return <DocumentsView />;
       case "roadmap": return <RoadmapView />;
+      case "planner": return <PlannerView />;
       case "counselor": return <CounselorView />;
       case "portfolio": return <PortfolioView />;
       case "community": return <CommunityView />;

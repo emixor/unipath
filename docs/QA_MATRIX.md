@@ -185,3 +185,30 @@ Environments: production URL A (redeployed R19+PATCH-26 build), mirror B (public
 | R20-23 | Onboarding country Select re-test (20-a flake) | PASS — value registers; finding closed as automation flake |
 | R20-24 | Gates: lint 0 · tsc strict 0 · 59/59 tests · secret-scan 0 | PASS |
 | R20-25 | Console across ~40 pages / 4 environments | PASS — zero errors/warnings everywhere |
+
+## Round R21 — Feature expansion (PATCH-28), four-suggestion-file round
+| # | Check | Result |
+|---|-------|--------|
+| R21-01 | Foundation: additive schema push (Mentorship, SharedLink, Post.kind/universityId, University fee block, Application.feeStatus, User.notifCats) + PRISMA_REV 19→20 + seed single-flight race fixed | PASS |
+| R21-02 | AI actions: brainstorm / whatif / reco-draft / appeal-draft / study-plan — engine-labeled, heuristic fallback, AiSession persisted, rate-limited 40/h shared | PASS (browser: model chips + fallback copy verified) |
+| R21-03 | Ask-the-counselor UI wired (suggestion chips, grounding note, honest no-model fallback) — closes R20 persona P6 gap | PASS |
+| R21-04 | Planner calendar: apps+scholarships+tasks+events, month nav, .ics export (10.8 KB valid VCALENDAR), stacking banners, reminders→real tasks | PASS |
+| R21-05 | Test-prep: 8-exam registry with unverified chips + official links + TEST_REGISTRY_DISCLAIMER; plan dialog → weekly schedule; save to examTimeline; registration reminder (assumed lead) | PASS |
+| R21-06 | University reviews & Q&A: post/like/report/delete/comment flows, anonymous default, verified badge, 10/h limiter, per-surface dedupe (duplicate:true) | PASS |
+| R21-07 | Fee block on university detail: $85 + source line + unverified, null → "Not in the record — check the official page" | PASS |
+| R21-08 | Fee tracking: per-card status select round-trip persisted; totals strip (BUG-2 fixed: status counts span all apps, dollars fee-known-only) | PASS |
+| R21-09 | Mentorships: Amara↔Fatima active w/ 3-note log; add note; delete-note (new op); request dialog; "Request pending" disabled state; checkinDue nudge verified true (9d-old newest note) | PASS |
+| R21-10 | Shared links: create→copy (Copied ✓ state)→public render→views increment→revoke→honest card (byte-identical for garbage token)→delete; account cascade kills links; no DM/wellbeing payload in HTML | PASS |
+| R21-11 | Privacy dashboard: visibility/anonDefault/moodSharing/mentor/notifCats toggles persist (PATCH validated); honest AI-disclosure copy | PASS |
+| R21-12 | Cohort report: n=7 aggregates + "Aggregates only" privacy line + CSV download; n<5 → server-side suppression (honest copy); announcements 5/h → 7 students notified | PASS |
+| R21-13 | Funding scenarios: as-offered / if-conditional-fails / no-aid from real offer figures; conditional/renewable chips; conflicts panel (conditional-aid on Delft) | PASS |
+| R21-14 | Aid appeal dialog: ≥20-char reason → draft (AI model chip) → editable → Copy toast; no send button by design | PASS |
+| R21-15 | Dashboard: Do-this-next consumes /api/next-action (navigates, honest Why line); list-balance stacked bar + advice + disclaimer; roadmap progress bars (36% journey) | PASS |
+| R21-16 | BUG-1 (P2): planner/next-action used published intake deadlines over the student's tracked deadline (GT Oct 15 vs Oct 21, chip inflation) | **FOUND → FIXED** — own deadline authoritative; live-verified: planner = kanban = next-action = Oct 21 |
+| R21-17 | BUG-3/BUG-4 (P3): what-if "sat: —" prefill; vault trash aria-label; session-note delete op; copy-button "Copied ✓" | FOUND → FIXED |
+| R21-18 | Quick closes: silent-401 toast (auth paths exempt); DM draft mirror (restore on thread open, clear on send); /api/health {status ok, db, chatRelay TCP probe}; notifCats drawer filter + muted footer | PASS |
+| R21-19 | Adversarial addenda: reviews rate-limit 10/h, report reason ≥5 chars 400, bogus universityId 404, duplicate review 15s dedupe, shared-links scope validation 400, revoke idempotent, mentorship pair 409 | PASS |
+| R21-20 | Responsive: 375×812 exact scrollWidth on dashboard/planner/decision desk/settings/share page | PASS |
+| R21-21 | Dark Ember spot check + console: `window.__errs` [] across ~25 pages / 2 agents | PASS — zero errors |
+| R21-22 | Gates: lint 0 · tsc strict 0 · 76/76 tests (17 new) · seed E2E after single-flight fix | PASS |
+| R21-23 | Hygiene: QA residue cleaned (vault doc, what-if tasks, own review, throwaway account + link, GT fee status restored); announcement + 2 badge notifications left as demo-safe drift | PASS (documented) |

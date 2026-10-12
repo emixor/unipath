@@ -18,6 +18,9 @@ export const BADGES: Record<string, { label: string; description: string }> = {
   "pact-keeper": { label: "Pact Keeper", description: "Checked in all 7 days of a study pact week. Your partner saw every dot." },
   "self-aware": { label: "Honest Compass", description: "Logged 5 pace check-ins in the Wellbeing hub. You're mapping your own rhythm now." },
   "steady-rhythm": { label: "Fourteen Nights", description: "14 days of wellbeing check-ins — a real record of your own pace, dips included." },
+  "story-miner": { label: "Story Miner", description: "Mined your own portfolio and drafts for essay angles — before asking anyone to write for you." },
+  "scenario-thinker": { label: "Scenario Thinker", description: "Ran a what-if simulation and compared paths before changing anything real." },
+  "data-guardian": { label: "Data Guardian", description: "Reported a stale or wrong data point — and the record got fixed for everyone." },
 };
 
 export const BADGE_CODES = Object.keys(BADGES);

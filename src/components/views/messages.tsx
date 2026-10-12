@@ -27,6 +27,21 @@ export function MessagesView() {
   const endRef = useRef<HTMLDivElement>(null);
   const typingTimer = useRef<any>(null);
 
+  // Draft mirror (R20-17): what you type is mirrored to localStorage keyed by
+  // conversation, so a reload or accidental back never eats a half-written
+  // message. Same pattern as the vault's offline draft queue.
+  const draftKeyFor = (otherId: string | null) => `unipath.dm.drafts.v1:${user?.id ?? "anon"}:${otherId ?? "none"}`;
+  const readDrafts = (): Record<string, string> => {
+    try { return JSON.parse(localStorage.getItem("unipath.dm.drafts.v1") || "{}"); } catch { return {}; }
+  };
+  const writeDraft = (otherId: string, value: string) => {
+    try {
+      const all = readDrafts();
+      if (value) all[draftKeyFor(otherId)] = value; else delete all[draftKeyFor(otherId)];
+      localStorage.setItem("unipath.dm.drafts.v1", JSON.stringify(all));
+    } catch { /* storage unavailable — drafts just don't mirror */ }
+  };
+
   // load conversation list
   const loadConvs = () => api<{ conversations: Conv[] }>("/api/messages").then((r) => {
     setConvs(r.conversations);
@@ -50,6 +65,11 @@ export function MessagesView() {
   const openThread = async (otherId: string) => {
     setActive(otherId);
     setLoadingThread(true);
+    // Restore the mirrored draft BEFORE any template can overwrite it; a
+    // params.draft (roommate intro) intentionally replaces it.
+    const mirrored = readDrafts()[draftKeyFor(otherId)] ?? "";
+    setText(mirrored);
+    setFromTemplate(false);
     try {
       const r = await api<{ conversationId: string; messages: Msg[] }>(`/api/messages?with=${otherId}`);
       setMessages(r.messages);
@@ -129,6 +149,7 @@ export function MessagesView() {
     const content = text.trim();
     setText("");
     setFromTemplate(false);
+    writeDraft(active, "");
     const tempId = `tmp-${Date.now()}`;
     setMessages((ms) => [...ms, { id: tempId, senderId: user.id, content, createdAt: new Date().toISOString(), pending: true }]);
     // optimistic: persist then broadcast
@@ -232,7 +253,7 @@ export function MessagesView() {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <Input value={text} onChange={(e) => { setText(e.target.value); onType(); }} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
+                  <Input value={text} onChange={(e) => { setText(e.target.value); onType(); if (active) writeDraft(active, e.target.value); }} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send()}
                     placeholder="Write a message…" className="flex-1" aria-label="Message" />
                   <Button onClick={send} disabled={!text.trim()} aria-label="Send"><Send size={15} /></Button>
                 </div>

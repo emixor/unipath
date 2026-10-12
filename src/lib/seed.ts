@@ -137,7 +137,21 @@ const WIKI = [
   { slug: "deadline-triage", title: "Deadline triage: surviving a stack of deadlines", category: "systems", body: "When 5 deadlines land within 3 weeks, triage:\n\n- **Rank by reversibility.** A missed scholarship deadline (recurring next year, but you lose a year) outranks a program with a later second round.\n- **Batch by document.** Essays and recommendations are the bottleneck — one strong essay skeleton can be tailored three ways; recommender letters need 4+ weeks of lead time.\n- **Protect the top 2.** Your first-choice early option and your full-ride scholarship applications deserve 60% of your remaining effort.\n\nThe Command Center's prioritizer implements this logic — when it says order matters, believe it." },
 ];
 
-export async function runSeed() {
+/**
+ * Single-flight guard: the CLI wrapper (prisma/seed.ts) and this module's own
+ * direct-invocation check can both fire in the same process — without this
+ * they race on the deleteMany→create sequence and die on unique constraints.
+ */
+let seedRunPromise: Promise<void> | null = null;
+
+export function runSeed(): Promise<void> {
+  if (!seedRunPromise) {
+    seedRunPromise = doRunSeed().catch((e) => { seedRunPromise = null; throw e; });
+  }
+  return seedRunPromise;
+}
+
+async function doRunSeed() {
   console.log("Seeding UniPath…");
   await db.notification.deleteMany(); await db.badge.deleteMany(); await db.rsvp.deleteMany();
   await db.message.deleteMany(); await db.conversation.deleteMany(); await db.follow.deleteMany();
@@ -146,6 +160,8 @@ export async function runSeed() {
   await db.roadmap.deleteMany(); await db.recommender.deleteMany(); await db.docReview.deleteMany(); await db.vaultDoc.deleteMany();
   await db.task.deleteMany(); await db.application.deleteMany(); await db.offer.deleteMany(); await db.studyPact.deleteMany();
   await db.roadmapProposal.deleteMany();
+  await db.mentorship.deleteMany(); await db.sharedLink.deleteMany();
+  await db.dataFlag.deleteMany();
   await db.wellbeingCheckIn.deleteMany();
   await db.counselorNote.deleteMany(); await db.rosterLink.deleteMany(); await db.roommateProfile.deleteMany();
   await db.scholarship.deleteMany();
@@ -452,16 +468,17 @@ export async function runSeed() {
   const asu = await db.university.findUnique({ where: { slug: "asu" } });
   const rel = (days: number) => new Date(now0 + days * 86400000).toISOString().slice(0, 10);
   const apps = [
-    { u: gt!, program: "Computer Science", status: "progress", deadline: rel(9), notes: "Need final SAT superscore + counselor rec. Essays drafted.", decision: "none", priority: 2 },
-    { u: waterloo!, program: "Software Engineering", status: "submitted", deadline: rel(58), notes: "AIF submitted with Discord community as EC #1.", decision: "none", priority: 1 },
-    { u: delft!, program: "Aerospace Engineering", status: "researching", deadline: rel(11), notes: "Check housing timeline + math test requirement.", decision: "none", priority: 3 },
-    { u: oxford!, program: "Computer Science", status: "shortlisted", deadline: rel(13), notes: "MAT registration needed. Tutorial-style interviews to prep.", decision: "none", priority: 4 },
-    { u: asu!, program: "Computer Science (Barrett Honors)", status: "decision", deadline: rel(90), notes: "New American University Scholarship applied.", decision: "offer", priority: 5 },
+    { u: gt!, program: "Computer Science", status: "progress", deadline: rel(9), notes: "Need final SAT superscore + counselor rec. Essays drafted.", decision: "none", priority: 2, feeStatus: "unpaid" },
+    { u: waterloo!, program: "Software Engineering", status: "submitted", deadline: rel(58), notes: "AIF submitted with Discord community as EC #1.", decision: "none", priority: 1, feeStatus: "paid" },
+    { u: delft!, program: "Aerospace Engineering", status: "researching", deadline: rel(11), notes: "Check housing timeline + math test requirement.", decision: "none", priority: 3, feeStatus: "unpaid" },
+    { u: oxford!, program: "Computer Science", status: "shortlisted", deadline: rel(13), notes: "MAT registration needed. Tutorial-style interviews to prep.", decision: "none", priority: 4, feeStatus: "waiver-requested" },
+    { u: asu!, program: "Computer Science (Barrett Honors)", status: "decision", deadline: rel(90), notes: "New American University Scholarship applied.", decision: "offer", priority: 5, feeStatus: "paid" },
   ];
   for (const a of apps) {
     await db.application.create({ data: {
       userId: amara.id, universityId: a.u.id, program: a.program, degree: "bachelor", intake: "Fall 2027",
       status: a.status, decision: a.decision, deadline: new Date(a.deadline), notes: a.notes, priority: a.priority,
+      feeStatus: (a as any).feeStatus ?? "unpaid",
     }});
   }
   // Decision desk: two real-shaped offers so the comparator has something honest to chew on.
@@ -810,6 +827,84 @@ What I ask of the committee is a reading of my trajectory, not my start: a stron
     "Looking for a co-op-cycle-compatible flatmate. I only ask that we both survive midterm weeks together.");
   await mkRoommate(lucia.id, bocconi!.id, "Fall 2027", 600, { sleep: "late", cleanliness: 3, guests: "sometimes", smoking: true, noise: "social", study: "library" },
     "Milan rent math forces honesty: my budget is real. I smoke on the balcony only, and Milanese aperitivo is non-negotiable.");
+
+  // ——— R21 seed additions ————————————————————————————————————————————
+  // Application fees: only figures the community has cross-checked against the
+  // official admissions pages. feeVerifiedAt stays null (unverified) on purpose
+  // — the UI renders the provenance line and the "verify before paying" note.
+  const FEE_SEED: { slug: string; fee: number; waiver?: string }[] = [
+    { slug: "mit", fee: 85, waiver: "Need-based application fee waivers available — request through the application portal." },
+    { slug: "harvard", fee: 85, waiver: "No-fee applications for students with demonstrated financial need." },
+    { slug: "stanford", fee: 90, waiver: "Fee waiver eligible for QuestBridge and need-based applicants." },
+    { slug: "gt", fee: 85 },
+    { slug: "asu", fee: 85, waiver: "International applicants can request a fee waiver with counselor endorsement." },
+    { slug: "tu-delft", fee: 100 },
+  ];
+  for (const f of FEE_SEED) {
+    const uni = await db.university.findUnique({ where: { slug: f.slug } }).catch(() => null);
+    if (!uni) continue;
+    await db.university.update({ where: { id: uni.id }, data: {
+      applicationFeeUSD: f.fee,
+      feeWaiverNote: f.waiver ?? "",
+      feeSource: "Community-maintained — verify on the official admissions page before paying",
+      feeVerifiedAt: null,
+    }});
+  }
+  // Oxford/Cambridge apply through UCAS — fee lives at the UCAS level; leave
+  // applicationFeeUSD null so the UI shows the honest "check official page".
+
+  // Amara's exam timeline (drives the Planner "My exams" tab on a fresh seed).
+  await db.user.update({ where: { id: amara.id }, data: {
+    examTimeline: JSON.stringify([
+      { exam: "IELTS", date: rel(45), note: "target 7.5 — cadence confirmed on ielts.org, date to book" },
+      { exam: "SAT", date: rel(120), note: "second sitting — superscore attempt" },
+    ]),
+  }});
+
+  // University reviews & Q&A (kind: review|question, university-scoped posts).
+  const uniPost = (authorId: string, universityId: string, kind: string, content: string, opts?: { anonymous?: boolean; likes?: number; hue?: number }) =>
+    db.post.create({ data: {
+      authorId, universityId, kind, content,
+      anonymous: opts?.anonymous ?? false,
+      likeCount: opts?.likes ?? 0,
+      hue: opts?.hue ?? 160,
+    }});
+  if (asu && fatima) {
+    await uniPost(fatima.id, asu.id, "review",
+      "Alumni note, class of '24: the scholarship office actually answers emails — I got a renewal-terms clarification in two days during finals week, which is more than most offices manage in a month. Barrett honors housing fills early; apply the moment it opens. The metro to campus is fine without a car.",
+      { likes: 18, hue: 45 });
+  }
+  if (delft && kofi) {
+    await uniPost(kofi.id, delft.id, "question",
+      "Does the aerospace bachelor require a portfolio for non-EU applicants, or is the math test the only extra gate? The English page mentions both under different headings and I can't tell if the portfolio is mandatory.",
+      { hue: 200 });
+  }
+  if (oxford) {
+    await uniPost(olumide.id, oxford.id, "question",
+      "How brutal is the MAT for someone from a non-British curriculum? I have four months — is past-paper drilling enough, or do I need the full groundwork of the recommended books?",
+      { anonymous: true, hue: 160 });
+  }
+  if (waterloo && hana) {
+    await uniPost(hana.id, waterloo.id, "review",
+      "Co-op pacing is the real story here: terms alternate with work every 4 months, which is brilliant for funding and brutal for continuity — you change flats, cities and teams constantly. If you need long stretches with one research group, factor that in. AIF matters more than people say; write the EC section like an essay, not a form.",
+      { likes: 11, hue: 320 });
+  }
+
+  // A living mentorship between Amara and Fatima (weekly cadence, 2 session notes).
+  if (fatima) {
+    await db.mentorship.create({ data: {
+      studentId: amara.id, mentorId: fatima.id, status: "active",
+      goal: "Sharpen the Common App essay voice and plan the scholarship addenda without burning out before deadlines.",
+      cadence: "weekly",
+      log: JSON.stringify([
+        { date: new Date(now0 - 13 * day).toISOString(), notes: "Read draft 4 aloud together. Kept the generator scene; cut the paragraph listing awards. Homework: one concrete number per paragraph." },
+        { date: new Date(now0 - 9 * day).toISOString(), notes: "Stamps addendum outline approved — lead with the Discord mentoring metrics, not the medal. Next session: mock the Georgia Tech 'why here' answer." },
+        { date: new Date(now0 - 8 * day).toISOString(), notes: "Mentorship nudge demo: the weekly check-in banner appears when a cadence window passes without a note. Logging a session clears it." },
+      ]),
+      createdAt: new Date(now0 - 21 * day),
+      respondedAt: new Date(now0 - 20 * day),
+    }});
+  }
 
   console.log("Seed complete ✓");
 }

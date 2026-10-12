@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
+  CalendarClock, Megaphone,
   Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
   Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag, UserCheck, PenLine,
 } from "lucide-react";
@@ -23,6 +24,7 @@ const NAV: { section: string; items: { view: string; label: string; icon: any }[
     { view: "applications", label: "Command Center", icon: KanbanSquare },
     { view: "offers", label: "Decision Desk", icon: Handshake },
     { view: "roadmap", label: "Roadmap", icon: Route },
+    { view: "planner", label: "Planner", icon: CalendarClock },
     { view: "counselor", label: "AI Counselor", icon: Sparkles },
     { view: "documents", label: "Document Vault", icon: FileLock2 },
     { view: "portfolio", label: "Portfolio", icon: Briefcase },
@@ -72,6 +74,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCommandOpen(true); }
     };
     window.addEventListener("keydown", onKey);
+    // Silent-failure fix (R20-14): lib/api dispatches this when a mutating
+    // call returns 401 (e.g. another tab signed out). Say it out loud once.
+    let signedOutShown = false;
+    const onSignedOut = () => {
+      if (signedOutShown) return;
+      signedOutShown = true;
+      toast({ title: "You've been signed out", body: "Your last change didn't go through. Sign in again to keep editing — nothing was lost that was already saved.", variant: "error" });
+    };
+    window.addEventListener("unipath:signed-out", onSignedOut);
+    const cleanupSignedOut = () => window.removeEventListener("unipath:signed-out", onSignedOut);
     // Offline safety net: register the service worker once. It caches the
     // offline fallback page + static assets, and serves the last good copy of
     // pages when a 3G connection drops mid-session. API calls are never cached.
@@ -80,7 +92,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         /* offline shell is a progressive enhancement — never block the app */
       });
     }
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      cleanupSignedOut();
+    };
   }, [setCommandOpen]);
 
   const toggleTheme = () => {
@@ -228,8 +243,17 @@ function CommandPalette() {
 }
 
 /* ————— Notifications drawer ————— */
+// Kind → opt-out category. Kinds without a mapping (system, pact, roster,
+// flag, plan, announce, mentorship) are always delivered — they are the
+// platform talking to you, not social noise.
+const NOTIF_CAT_OF: Record<string, "deadlines" | "social" | "events" | "badges" | "messages"> = {
+  like: "social", comment: "social", follow: "social", review: "social",
+  message: "messages", event: "events", badge: "badges",
+  deadline: "deadlines", task: "deadlines", offer: "deadlines",
+};
+
 function NotificationsDrawer() {
-  const { notifOpen, setNotifOpen, go, toast } = useApp();
+  const { notifOpen, setNotifOpen, go, toast, user } = useApp();
   const [items, setItems] = useState<NotificationItem[] | null>(null);
 
   useEffect(() => {
@@ -265,8 +289,18 @@ function NotificationsDrawer() {
     review: { icon: PenLine, tint: "text-accent" },
     plan: { icon: Route, tint: "text-primary" },
     offer: { icon: Handshake, tint: "text-primary" },
+    mentorship: { icon: Users, tint: "text-primary" },
+    announce: { icon: Megaphone, tint: "text-accent" },
     system: { icon: Sparkle, tint: "text-muted-foreground" },
   };
+
+  // Client-side category opt-out (R21): user's notifCats (Settings → Privacy
+  // dashboard) mute social noise; platform kinds always come through.
+  const visible = (items ?? []).filter((n) => {
+    const cat = NOTIF_CAT_OF[n.kind];
+    return !cat || user?.notifCats?.[cat] !== false;
+  });
+  const mutedCount = (items?.length ?? 0) - visible.length;
 
   return (
     <Sheet open={notifOpen} onOpenChange={setNotifOpen}>
@@ -280,12 +314,12 @@ function NotificationsDrawer() {
         </SheetHeader>
         <div className="flex-1 overflow-y-auto p-4 space-y-2 grabbing-scroll">
           {items === null ? <SkeletonList rows={5} /> :
-            items.length === 0 ? (
+            visible.length === 0 ? (
               <div className="text-center py-16 text-sm text-muted-foreground">
                 <Bell size={22} className="mx-auto mb-3 opacity-40" />
                 Quiet for now. Deadlines, replies and badges will land here.
               </div>
-            ) : items.map((n) => {
+            ) : visible.map((n) => {
               const ic = icons[n.kind] ?? icons.system;
               const IconCmp = ic.icon;
               return (
@@ -306,6 +340,11 @@ function NotificationsDrawer() {
               );
             })}
         </div>
+        {mutedCount > 0 && (
+          <div className="border-t hairline px-4 py-2.5 text-[11px] text-muted-foreground">
+            {mutedCount} item{mutedCount === 1 ? "" : "s"} hidden by your notification categories — adjust in Settings → Privacy dashboard.
+          </div>
+        )}
       </SheetContent>
     </Sheet>
   );

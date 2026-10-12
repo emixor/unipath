@@ -35,6 +35,7 @@ model User {
   density          String             @default("comfortable")
   reducedMotion    Boolean            @default(false)
   quietHours       String             @default("{}") // JSON {from,to}
+  notifCats        String             @default("{}") // JSON {deadlines,social,events,badges,messages} — per-category notification opt-in
   focusMode        Boolean            @default(false)
   anonDefault      Boolean            @default(false)
   mentor           Boolean            @default(false) // offers mentorship
@@ -87,6 +88,9 @@ model User {
   plansGiven       RoadmapProposal[]  @relation("planCounselor")
   dataFlags        DataFlag[]         @relation("dataFlagReporter")
   flagResolutions  DataFlag[]         @relation("dataFlagResolver")
+  mentorshipsAsStudent Mentorship[]   @relation("mentorshipStudent")
+  mentorshipsAsMentor  Mentorship[]   @relation("mentorshipMentor")
+  sharedLinks      SharedLink[]
 }
 
 model Session {
@@ -187,11 +191,16 @@ model University {
   source           String            @default("Wikidata + univ.cc (WHED)")
   verifiedAt       DateTime? // when this profile's facts were last human-checked (null = never)
   changeLog        String            @default("[]") // JSON [{date, summary, fields}] — detected requirement/data changes between verifications
+  applicationFeeUSD Int? // null = not in the record — never guessed, show "check official page"
+  feeWaiverNote     String            @default("") // waiver criteria summary; "" = unknown
+  feeSource         String            @default("") // provenance for the fee figure
+  feeVerifiedAt     DateTime?         // when the fee figure was last human-checked
   applications     Application[]
   scholarships     Scholarship[]
   offers           Offer[]
   roommateProfiles RoommateProfile[]
   dataFlags        DataFlag[]
+  reviews          Post[]
 }
 
 model Scholarship {
@@ -227,6 +236,7 @@ model Application {
   deadline     DateTime?
   notes        String     @default("")
   priority     Int        @default(0)
+  feeStatus    String     @default("unpaid") // unpaid | paid | waiver-requested | waived
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   tasks        Task[]
@@ -546,6 +556,9 @@ model Post {
   anonymous Boolean    @default(false)
   isStory   Boolean    @default(false)
   outcome   String     @default("") // JSON structured profile->outcome for stories
+  kind      String     @default("post") // post | review | question — university-scoped when universityId set
+  universityId String?
+  university University? @relation(fields: [universityId], references: [id])
   hue       Int        @default(160)
   likeCount Int        @default(0)
   createdAt DateTime   @default(now())
@@ -554,6 +567,40 @@ model Post {
   bookmarks Bookmark[]
 
   @@index([authorId, createdAt])
+  @@index([universityId, kind, createdAt])
+}
+
+model Mentorship {
+  id         String   @id @default(cuid())
+  studentId  String
+  student    User     @relation("mentorshipStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  mentorId   String
+  mentor     User     @relation("mentorshipMentor", fields: [mentorId], references: [id], onDelete: Cascade)
+  status     String   @default("requested") // requested | active | closed | declined
+  goal       String   @default("")
+  cadence    String   @default("weekly") // weekly | biweekly | monthly
+  log        String   @default("[]") // JSON [{date, notes}]
+  createdAt  DateTime @default(now())
+  respondedAt DateTime?
+  closedAt   DateTime?
+
+  @@index([studentId])
+  @@index([mentorId, status])
+}
+
+model SharedLink {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // SHA-256 of the token — raw token is only shown once
+  label     String    @default("Family summary")
+  scopes    String    @default("[]") // JSON string[] — subset of [applications, deadlines, roadmap, badges]
+  expiresAt DateTime
+  revokedAt DateTime?
+  views     Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 model Comment {

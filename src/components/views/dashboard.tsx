@@ -6,10 +6,17 @@ import { api, fmtDate, timeAgo } from "@/lib/api";
 import { BadgeShelf } from "@/components/app-shell";
 import { SectionHead, Stat, HueAvatar, SkeletonList, DeadlineChip } from "@/components/ui-extra";
 import { Button } from "@/components/ui/button";
-import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers, UserCheck, Radar, ShieldCheck } from "lucide-react";
+import { classifyList, balanceSummary, LIST_BALANCE_DISCLAIMER, type BalanceItem, type BalanceSummary } from "@/lib/list-balance";
+import { toUS4 } from "@/lib/grades";
+import type { View } from "@/lib/types";
+import { CalendarDays, ArrowRight, Flame, CheckCircle2, Circle, AlertTriangle, Sparkles, Route, Globe2, Handshake, Users, HeartPulse, Sun, BatteryCharging, Layers, UserCheck, Radar, ShieldCheck, Clock, CheckSquare, FileLock, UserRound } from "lucide-react";
 
 type RadarEntry = { applicationId: string; university: string; program: string; deadline: string; daysLeft: number; stage: string };
 type ReadinessSummary = { applicationId: string; university: string; universityId: string; program: string; status: string; deadline: string | null; counts: { ok: number; note: number; gap: number; unknown: number }; verdict: string; topActions: string[]; provenance: { source: string; verifiedAt: string | null; stale: boolean; staleDays: number | null } };
+type NextActionT = { kind: "deadline" | "task" | "document" | "profile"; title: string; detail: string; score: number; reason: string; ref: string; due?: string | null };
+type BalanceUniRow = { id: string; slug: string; name: string; acceptanceRate?: number | null; avgGpa?: number | null; avgSat?: number | null };
+
+const KIND_ICON: Record<NextActionT["kind"], typeof Clock> = { deadline: Clock, task: CheckSquare, document: FileLock, profile: UserRound };
 
 type Dash = {
   stats: { applications: number; submitted: number; offers: number; portfolioCount: number; docsCount: number; storiesCount: number; connections: number; streak: number; badges: { code: string; earnedAt: string }[] };
@@ -33,12 +40,56 @@ export function DashboardView() {
   const [tasks, setTasks] = useState<Dash["tasks"]["open"]>([]);
   const [readiness, setReadiness] = useState<ReadinessSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [nextAction, setNextAction] = useState<{ action: NextActionT | null; note?: string } | null>(null);
+  const [nextActionOk, setNextActionOk] = useState(true); // fetch error → the card hides entirely
+  const [balance, setBalance] = useState<{ items: BalanceItem[]; summary: BalanceSummary } | null>(null);
+  const [balanceOk, setBalanceOk] = useState(true); // fetch error → the card hides entirely
 
   const load = () => api<Dash>("/api/dashboard").then((r) => { setD(r); setTasks(r.tasks.open); }).finally(() => setLoading(false));
   useEffect(() => {
     load();
     api<{ summaries: ReadinessSummary[] }>("/api/readiness").then((r) => setReadiness(r.summaries)).catch(() => setReadiness([]));
+    // Next-best action (Feature D). An API failure must never put an error box
+    // on the dashboard — the card just stays out of the way.
+    api<{ action: NextActionT | null; note?: string }>("/api/next-action")
+      .then((r) => setNextAction({ action: r.action ?? null, note: r.note }))
+      .catch(() => setNextActionOk(false));
   }, []);
+
+  // List balance: /api/applications carries no admit figures, so they are
+  // joined client-side from the Atlas list (by slug). Grades → US 4.0 via the
+  // shared conversion table; SAT read from the profile's test record. Re-runs
+  // when the user object changes (profile edits update grades/tests).
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    Promise.all([
+      api<{ applications: { id: string; university: { name: string; slug: string } }[] }>("/api/applications"),
+      api<{ universities: BalanceUniRow[] }>("/api/universities"),
+    ])
+      .then(([a, u]) => {
+        if (!alive) return;
+        const bySlug = new Map(u.universities.map((x) => [x.slug, x]));
+        const g = user.grades;
+        const gpa4 = g?.system && typeof g?.value === "number" ? toUS4(g.system, g.value) : null;
+        const sat = user.tests?.find((t) => t.exam === "SAT")?.score ?? null;
+        const unis = a.applications.map((app) => {
+          const rec = bySlug.get(app.university.slug);
+          return {
+            id: rec?.id ?? app.id,
+            name: app.university.name,
+            slug: app.university.slug,
+            acceptanceRate: rec?.acceptanceRate ?? null,
+            avgGpa: rec?.avgGpa ?? null,
+            avgSat: rec?.avgSat ?? null,
+          };
+        });
+        const items = classifyList(unis, { gpa4, sat });
+        setBalance({ items, summary: balanceSummary(items) });
+      })
+      .catch(() => { if (alive) setBalanceOk(false); });
+    return () => { alive = false; };
+  }, [user]);
 
   const toggleTask = async (id: string, done: boolean) => {
     setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, done } : t)));
@@ -64,6 +115,8 @@ export function DashboardView() {
   const stageLine = isCounselor
     ? "Your caseload is live below — deadlines, flags and everything in between."
     : { exploring: "You're in the exploring phase — the Atlas is your friend.", shortlisting: "Shortlisting phase — compare side-by-side before you commit.", testing: "Testing season — protect practice time like deadlines.", applying: "Application season — the Command Center has your back.", decided: "Decision season — weigh offers on what actually matters." }[user.stage ?? ""] ?? "Let's move your journey forward.";
+  const na = nextAction?.action ?? null;
+  const NextIcon = na ? KIND_ICON[na.kind] : CheckCircle2;
 
   return (
     <div className="py-8 space-y-10 animate-fadein">
@@ -98,6 +151,44 @@ export function DashboardView() {
           </div>
         </div>
       </section>
+
+      {/* ——— Do this next (next-best action) ——— */}
+      {nextActionOk && (
+        <section aria-label="Do this next" className="rounded-xl border hairline bg-card p-5 animate-rise">
+          {!nextAction ? (
+            <div className="flex items-center gap-3" aria-hidden="true">
+              <span className="w-9 h-9 rounded-full bg-secondary/70 animate-pulse-soft shrink-0" />
+              <span className="flex-1 space-y-2">
+                <span className="block h-3.5 w-1/3 rounded bg-secondary/70 animate-pulse-soft" />
+                <span className="block h-3 w-3/5 rounded bg-secondary/70 animate-pulse-soft" />
+              </span>
+            </div>
+          ) : na ? (
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-full bg-accent/10 text-accent grid place-items-center shrink-0 mt-0.5" aria-hidden="true"><NextIcon size={17} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground font-semibold mb-1">Do this next</div>
+                <h2 className="font-display font-semibold text-lg leading-snug">{na.title}</h2>
+                <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{na.detail}</p>
+                <p className="text-[12.5px] text-muted-foreground mt-2.5 leading-relaxed">
+                  <span className="inline-flex items-center rounded-full bg-secondary/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide mr-2 align-middle" aria-hidden="true">Why</span>
+                  {na.reason}
+                </p>
+                <Button size="sm" className="mt-3.5" onClick={() => go(na.ref as View)}>Take me there <ArrowRight size={13} className="ml-1" /></Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-full bg-primary/10 text-primary grid place-items-center shrink-0 mt-0.5" aria-hidden="true"><NextIcon size={17} /></span>
+              <div className="min-w-0">
+                <div className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground font-semibold mb-1">Do this next</div>
+                <h2 className="font-display font-semibold text-lg">You're on top of it</h2>
+                <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{nextAction.note || "Nothing is overdue and nothing blocks your path."}</p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ——— Caseload pulse (counselor roles) ——— */}
       {d.roster && (
@@ -335,6 +426,52 @@ export function DashboardView() {
             )}
           </section>
 
+          {/* ——— List balance ——— */}
+          {balanceOk && (
+            <section aria-label="List balance">
+              <SectionHead kicker="Atlas" title="Is your list balanced?" />
+              {!balance ? (
+                <div className="rounded-xl border hairline bg-card p-4" aria-hidden="true">
+                  <div className="h-2.5 w-full rounded-full bg-secondary/70 animate-pulse-soft" />
+                  <div className="h-3 w-2/3 rounded bg-secondary/70 animate-pulse-soft mt-3" />
+                  <div className="h-3 w-4/5 rounded bg-secondary/70 animate-pulse-soft mt-2" />
+                </div>
+              ) : (() => {
+                const s = balance.summary;
+                const segs: { key: string; label: string; count: number; cls: string; hatch?: boolean }[] = [
+                  { key: "reach", label: "Reach", count: s.reach, cls: "bg-accent" },
+                  { key: "target", label: "Target", count: s.target, cls: "bg-primary" },
+                  { key: "likely", label: "Likely", count: s.likely, cls: "bg-emerald-700" },
+                  { key: "unknown", label: "Ungauged", count: s.unknown, cls: "bg-muted-foreground/40", hatch: true },
+                ];
+                return (
+                  <div className="rounded-xl border hairline bg-card p-4">
+                    {s.total > 0 && (
+                      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-secondary/60" role="img"
+                        aria-label={`List balance: ${s.reach} reach, ${s.target} target, ${s.likely} likely, ${s.unknown} ungauged — ${s.total} schools`}>
+                        {segs.filter((g) => g.count > 0).map((g) => (
+                          <div key={g.key} className={`h-full ${g.cls}`}
+                            style={{ flexGrow: g.count, flexBasis: 0, ...(g.hatch ? { backgroundImage: "repeating-linear-gradient(45deg, rgba(0,0,0,0.14) 0 2px, transparent 2px 5px)" } : {}) }} />
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-3">
+                      {segs.map((g) => (
+                        <span key={g.key} className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span className={`w-2 h-2 rounded-full ${g.cls}`} aria-hidden="true" /> {g.label} <b className="tabular-nums text-foreground/80">{g.count}</b>
+                        </span>
+                      ))}
+                    </div>
+                    <p className="font-medium text-sm mt-3">{s.sentence}</p>
+                    {s.advice && <p className="text-[13px] leading-relaxed mt-2.5 border-l-2 border-accent pl-3 text-foreground/85">{s.advice}</p>}
+                    <p className="text-[11px] text-muted-foreground mt-3 leading-relaxed">{LIST_BALANCE_DISCLAIMER}</p>
+                    <Button size="sm" variant="ghost" className="-ml-2 mt-1" onClick={() => go("shortlist")}>Open shortlist <ArrowRight size={13} /></Button>
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+
           {/* ——— Tasks ——— */}
           <section>
             <SectionHead kicker="Today" title={d.tasks.overdue > 0 ? `Tasks — ${d.tasks.overdue} overdue` : "Tasks"} action={<Button variant="ghost" size="sm" onClick={() => go("applications")}>All tasks <ArrowRight size={13} /></Button>} />
@@ -362,31 +499,57 @@ export function DashboardView() {
           {/* ——— Roadmap preview ——— */}
           <section>
             <SectionHead kicker="Roadmap" title={d.roadmap?.title ?? "Your quarterly road"} action={<Button variant="ghost" size="sm" onClick={() => go("roadmap")}>Open <ArrowRight size={13} /></Button>} />
-            {d.roadmap ? (
-              <div className="grid sm:grid-cols-2 gap-3">
-                {d.roadmap.quarters.slice(0, 4).map((q) => {
-                  const done = q.items.filter((i) => i.done).length;
-                  return (
-                    <div key={q.q} className="rounded-xl border hairline bg-card p-4">
-                      <div className="flex items-baseline justify-between mb-2.5">
-                        <div>
-                          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">{q.q}</span>
-                          <div className="font-display font-semibold text-[15px]">{q.label}</div>
-                        </div>
-                        <span className={`text-xs font-medium ${done === q.items.length ? "text-primary" : "text-muted-foreground"}`}>{done}/{q.items.length}</span>
+            {d.roadmap ? (() => {
+              const rm = d.roadmap!;
+              const all = rm.quarters.flatMap((q) => q.items);
+              const overall = all.length > 0 ? Math.round((all.filter((i) => i.done).length / all.length) * 100) : null;
+              return (
+                <>
+                  {overall !== null && (
+                    <div className="flex items-center gap-3 mb-4" aria-label={`Journey progress: ${overall} percent`}>
+                      <span className="text-[12.5px] text-muted-foreground whitespace-nowrap shrink-0">Journey progress: <b className="text-foreground tabular-nums">{overall}%</b></span>
+                      <div className="h-1.5 flex-1 min-w-[80px] rounded-full bg-secondary overflow-hidden">
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${overall}%` }} />
                       </div>
-                      <ul className="space-y-1 text-xs">
-                        {q.items.slice(0, 3).map((i) => (
-                          <li key={i.id} className={`flex items-center gap-1.5 ${i.done ? "text-muted-foreground line-through" : ""}`}>
-                            <span className={`w-1 h-1 rounded-full ${i.done ? "bg-primary" : "bg-accent"}`} /> {i.label}
-                          </li>
-                        ))}
-                      </ul>
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
+                  )}
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {rm.quarters.slice(0, 4).map((q) => {
+                      const done = q.items.filter((i) => i.done).length;
+                      const total = q.items.length;
+                      const qpct = total > 0 ? Math.round((done / total) * 100) : 0;
+                      return (
+                        <div key={q.q} className="rounded-xl border hairline bg-card p-4">
+                          <div className="flex items-baseline justify-between mb-2.5">
+                            <div>
+                              <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">{q.q}</span>
+                              <div className="font-display font-semibold text-[15px]">{q.label}</div>
+                            </div>
+                            <span className={`text-xs font-medium ${done === q.items.length ? "text-primary" : "text-muted-foreground"}`}>{done}/{q.items.length}</span>
+                          </div>
+                          <ul className="space-y-1 text-xs">
+                            {q.items.slice(0, 3).map((i) => (
+                              <li key={i.id} className={`flex items-center gap-1.5 ${i.done ? "text-muted-foreground line-through" : ""}`}>
+                                <span className={`w-1 h-1 rounded-full ${i.done ? "bg-primary" : "bg-accent"}`} /> {i.label}
+                              </li>
+                            ))}
+                          </ul>
+                          {total > 0 && (
+                            <div className="flex items-center gap-2 mt-3">
+                              <div className="h-1.5 flex-1 rounded-full bg-secondary overflow-hidden">
+                                <div className="h-full rounded-full bg-primary" style={{ width: `${qpct}%` }} />
+                              </div>
+                              <span className="text-[10.5px] tabular-nums text-muted-foreground">{qpct}%</span>
+                              <span className="sr-only">{done} of {total} items done in {q.label}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })() : (
               <div className="rounded-xl border hairline border-dashed p-6 text-center">
                 <Route size={20} className="mx-auto mb-2 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground mb-3">No roadmap yet — generate one from your goals in seconds.</p>

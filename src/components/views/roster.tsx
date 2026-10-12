@@ -19,7 +19,7 @@ import {
   UserPlus, Search, ChevronDown, GraduationCap, Sparkle, HeartPulse, Inbox, MessageCircle, Printer,
   UserCheck, CalendarPlus, X as XIcon, MailOpen, PenLine, CheckCircle2, Hourglass, Quote, RotateCcw, Route,
   SlidersHorizontal, Plus, ArrowUp, ArrowDown, Lightbulb, ShieldCheck, Save, Trash2 as TrashIcon,
-  FileDown, BadgeCheck as BadgeCheckIcon, CircleCheck, X,
+  FileDown, BadgeCheck as BadgeCheckIcon, CircleCheck, X, Megaphone, Users, Download, MessageSquare,
 } from "lucide-react";
 
 /**
@@ -75,6 +75,16 @@ function PulseDots({ pulse }: { pulse: NonNullable<RosterStudent["pulse"]> }) {
 export type ReviewRound = NonNullable<RosterStudent["reviews"]>[number];
 type AnnReply = { id: string; body: string; createdAt: string; author?: { id: string; name: string; avatarHue: number } };
 type Annotation = { id: string; quote: string; body: string; resolved: boolean; createdAt: string; author?: { id: string; name: string; avatarHue: number }; replies?: AnnReply[] };
+
+/** GET /api/roster?cohort=1 — caseload aggregates, MIN-CELL suppressed below 5. */
+type CohortData = {
+  enough: boolean; n: number;
+  stageDistribution?: Record<string, number>;
+  submittedRate?: number; offers?: number; missedDeadlines?: number;
+  openTasks?: number; overdueTasks?: number;
+  flagCounts?: { watch: number; risk: number; celebrate: number };
+  avgStreak?: number;
+};
 
 const READINESS_META: Record<"steady" | "unknowns" | "attention", { word: string; cls: string; title: string }> = {
   steady: { word: "steady", cls: "readiness-ok", title: "No gaps and nothing unknowable on their next-dated application" },
@@ -536,7 +546,13 @@ function ModerationQueue() {
               <span className="text-[13px] font-semibold">{r.reporter.name}</span>
               <span className="text-[11px] text-muted-foreground">reported</span>
               <span className="text-[13px] font-semibold">{r.reported.name}</span>
-              <span className="text-[10.5px] uppercase tracking-wider text-muted-foreground border hairline rounded px-1.5 py-0.5">{r.context}</span>
+              {r.context.startsWith("post:") ? (
+                <span className="inline-flex items-center gap-1 text-[10.5px] uppercase tracking-wider font-semibold text-accent bg-accent/10 border border-accent/30 rounded px-1.5 py-0.5" title="Report about a community post">
+                  <MessageSquare size={10} aria-hidden="true" /> Community post
+                </span>
+              ) : (
+                <span className="text-[10.5px] uppercase tracking-wider text-muted-foreground border hairline rounded px-1.5 py-0.5">{r.context}</span>
+              )}
               <span className="ml-auto text-[11px] text-muted-foreground">{fmtDate(r.createdAt)}</span>
             </div>
             <p className="text-[12.5px] leading-relaxed text-foreground/85 break-words">“{r.reason}”</p>
@@ -552,6 +568,152 @@ function ModerationQueue() {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** Caseload stage order — mirrors the student's Command Center kanban. */
+const COHORT_ORDER = ["shortlisted", "researching", "progress", "submitted", "decision"];
+
+/**
+ * Cohort view — aggregates across the whole caseload, computed server-side
+ * from real rows only. MIN-CELL RULE: the server refuses to compute anything
+ * below 5 students, and the client renders the honest empty state — it never
+ * receives numbers it has to hide.
+ */
+function CohortPanel() {
+  const [cohort, setCohort] = useState<CohortData | null>(null);
+  const [csvDone, setCsvDone] = useState(false);
+
+  useEffect(() => {
+    api<CohortData>("/api/roster?cohort=1")
+      .then(setCohort)
+      .catch(() => setCohort({ enough: false, n: 0 }));
+  }, []);
+
+  const totalApps = cohort?.stageDistribution ? Object.values(cohort.stageDistribution).reduce((a, b) => a + b, 0) : 0;
+
+  const downloadCsv = () => {
+    if (!cohort?.enough || !cohort.stageDistribution) return;
+    const stage = cohort.stageDistribution;
+    const esc = (v: string | number) => {
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = [
+      "students", "submittedRatePct", "offers", "missedDeadlines", "openTasks", "overdueTasks",
+      "flagWatch", "flagRisk", "flagCelebrate", "avgStreak",
+      ...COHORT_ORDER.map((s) => `stage_${s}`),
+    ];
+    const row = [
+      cohort.n, cohort.submittedRate ?? 0, cohort.offers ?? 0, cohort.missedDeadlines ?? 0,
+      cohort.openTasks ?? 0, cohort.overdueTasks ?? 0,
+      cohort.flagCounts?.watch ?? 0, cohort.flagCounts?.risk ?? 0, cohort.flagCounts?.celebrate ?? 0,
+      cohort.avgStreak ?? 0,
+      ...COHORT_ORDER.map((s) => stage[s] ?? 0),
+    ];
+    const csv = [header, row].map((r) => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "unipath-cohort.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setCsvDone(true);
+  };
+
+  if (cohort === null) {
+    return (
+      <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4" role="status" aria-label="Loading cohort aggregates">
+        <div className="h-4 w-60 bg-secondary/50 rounded animate-pulse-soft" />
+      </div>
+    );
+  }
+
+  // MIN-CELL RULE, stated in plain words. The counselor sees only their own
+  // caseload size (already on the summary rail) — never a suppressed average.
+  if (!cohort.enough) {
+    return (
+      <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4">
+        <div className="flex items-center gap-2 mb-2">
+          <Users size={14} className="text-muted-foreground shrink-0" aria-hidden="true" />
+          <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Cohort view</span>
+        </div>
+        <p className="text-[13px] text-foreground/85 leading-relaxed max-w-xl">
+          Too small to report — with fewer than 5 students, averages could identify someone.
+        </p>
+        <p className="text-[11.5px] text-muted-foreground leading-relaxed mt-1.5 max-w-xl">
+          {cohort.n === 0
+            ? "Add students to your caseload and cohort aggregates appear here once the group is big enough."
+            : `You have ${cohort.n} student${cohort.n === 1 ? "" : "s"} linked. The cohort view unlocks at 5 — per-student cards below stay available either way.`}
+        </p>
+      </div>
+    );
+  }
+
+  const fc = cohort.flagCounts ?? { watch: 0, risk: 0, celebrate: 0 };
+  return (
+    <div className="border hairline rounded-xl bg-card px-5 py-4 mb-4">
+      <div className="flex flex-wrap items-center gap-2 mb-1">
+        <Users size={14} className="text-primary shrink-0" aria-hidden="true" />
+        <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground font-semibold">Cohort view · aggregates across your caseload</span>
+        <Button size="sm" variant="ghost" className="h-8 text-[12px] ml-auto" onClick={downloadCsv}
+          aria-label="Download cohort aggregates as CSV" title="One aggregate row — your caseload's numbers only, no student rows">
+          <Download size={13} /> Download CSV
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground leading-relaxed mb-3.5">
+        Aggregates only — n=<span className="tabular-nums">{cohort.n}</span> students. Cells are suppressed below 5.
+        {csvDone && <span className="ml-1.5 text-primary font-semibold" role="status">unipath-cohort.csv downloaded</span>}
+      </p>
+
+      {/* submitted rate bar */}
+      <div className="mb-3.5">
+        <div className="flex items-baseline justify-between mb-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Submitted rate</span>
+          <span className="font-display text-lg font-semibold tabular-nums leading-none">{cohort.submittedRate ?? 0}%</span>
+        </div>
+        <div className="h-2 rounded-full bg-secondary overflow-hidden" role="img"
+          aria-label={`${cohort.submittedRate ?? 0} percent of caseload applications submitted`}>
+          <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${Math.min(100, Math.max(0, cohort.submittedRate ?? 0))}%` }} />
+        </div>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-x-8 gap-y-4">
+        {/* stage distribution mini-bars */}
+        <div>
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2">Stage distribution · <span className="tabular-nums normal-case tracking-normal">{totalApps} application{totalApps === 1 ? "" : "s"}</span></div>
+          <StatusBar byStatus={cohort.stageDistribution ?? {}} total={totalApps} />
+          <div className="space-y-1.5 mt-2.5">
+            {COHORT_ORDER.map((s) => {
+              const count = (cohort.stageDistribution ?? {})[s] ?? 0;
+              return (
+                <div key={s} className="flex items-center gap-2 text-[11.5px]">
+                  <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", STATUS_COLORS[s])} aria-hidden="true" />
+                  <span className="text-muted-foreground w-20 shrink-0">{STATUS_LABELS[s]}</span>
+                  <span className="flex-1 h-1.5 rounded-full bg-secondary overflow-hidden" aria-hidden="true">
+                    <span className={cn("block h-full rounded-full", STATUS_COLORS[s])} style={{ width: totalApps ? `${(count / totalApps) * 100}%` : "0%" }} />
+                  </span>
+                  <span className="tabular-nums w-5 text-right font-semibold">{count}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* headline aggregates */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4 content-start">
+          <Stat value={cohort.offers ?? 0} label="offers" />
+          <Stat value={cohort.missedDeadlines ?? 0} label="missed deadlines" accent={(cohort.missedDeadlines ?? 0) > 0} />
+          <Stat value={cohort.openTasks ?? 0} label="open tasks" />
+          <Stat value={cohort.overdueTasks ?? 0} label="overdue tasks" accent={(cohort.overdueTasks ?? 0) > 0} />
+          <Stat value={`${fc.watch}/${fc.risk}/${fc.celebrate}`} label="watch / risk / celebrate" accent={(fc.watch + fc.risk) > 0} />
+          <Stat value={cohort.avgStreak ?? 0} label="avg streak (days)" />
+        </div>
       </div>
     </div>
   );
@@ -609,6 +771,12 @@ export function RosterView() {
   // add student dialog
   const [addOpen, setAddOpen] = useState(false);
   const [addQ, setAddQ] = useState("");
+
+  // broadcast announcement — one notification to every linked student
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [announceTitle, setAnnounceTitle] = useState("");
+  const [announceBody, setAnnounceBody] = useState("");
+  const [sendingAnn, setSendingAnn] = useState(false);
 
   const load = () => api<RosterData>("/api/roster")
     .then((r) => { setData(r); setError(""); })
@@ -917,6 +1085,27 @@ export function RosterView() {
     }
   };
 
+  /* Broadcast announcement — validated client-side for fast feedback; the
+     server re-validates (4–120 / 4–600) and rate-limits to 5/hour. */
+  const caseloadSize = data?.summary.students ?? 0;
+  const annTitleOk = announceTitle.trim().length >= 4;
+  const annBodyOk = announceBody.trim().length >= 4;
+
+  const sendAnnouncement = async () => {
+    if (!annTitleOk || !annBodyOk) return;
+    setSendingAnn(true);
+    try {
+      const r = await api<{ sent: number }>("/api/roster", {
+        method: "POST",
+        body: { action: "announce", title: announceTitle, body: announceBody },
+      });
+      setAnnounceOpen(false); setAnnounceTitle(""); setAnnounceBody("");
+      toast({ title: `Announcement sent to ${r.sent} student${r.sent === 1 ? "" : "s"}`, body: "It's in their notifications — with a direct path back to their dashboard.", variant: "success" });
+    } catch (e: any) {
+      toast({ title: "Could not send announcement", body: e?.message ?? "Try again.", variant: "error" });
+    } finally { setSendingAnn(false); }
+  };
+
   if (error) {
     return (
       <div className="py-8">
@@ -933,6 +1122,10 @@ export function RosterView() {
         lede="Live stats from each student's real workspace — deadlines, tasks, documents, offers. Flags and notes are yours alone; students never see them.">
         <div className="flex items-center gap-2 mt-4">
           <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus size={14} /> Add student</Button>
+          <Button size="sm" variant="secondary" onClick={() => setAnnounceOpen(true)}
+            title="One notification to every student on your caseload">
+            <Megaphone size={14} /> Announce
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => go("messages")}><MessageCircle size={14} /> Message a student</Button>
           <Button size="sm" variant="ghost" onClick={downloadDigest} title="Export every dated deadline on your caseload as an .ics file">
             <CalendarPlus size={14} /> Deadlines calendar
@@ -955,6 +1148,9 @@ export function RosterView() {
             <Stat value={data.summary.flagged} label="flagged" accent={data.summary.flagged > 0} />
             <Stat value={data.summary.totalOffers} label="offers on desks" />
           </div>
+
+          {/* cohort aggregates — MIN-CELL suppressed below 5 students, server-enforced */}
+          <CohortPanel />
 
           {/* caseload readiness — honest buckets from the same engine the students see */}
           {data.readinessDistribution && (data.readinessDistribution.steady + data.readinessDistribution.unknowns + data.readinessDistribution.attention) > 0 && (
@@ -1480,6 +1676,54 @@ export function RosterView() {
               </div>
             ))}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* broadcast announcement dialog — one notification per linked student */}
+      <Dialog open={announceOpen} onOpenChange={setAnnounceOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display">Announce to your caseload</DialogTitle>
+            <DialogDescription>
+              One notification to every student on your desk. Deadlines, workshops, encouragement — they can act on it from their dashboard.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground bg-secondary/50 rounded-full px-2.5 py-1" aria-live="polite">
+              <Megaphone size={12} className="text-accent shrink-0" aria-hidden="true" />
+              <span>Goes to <b className="text-foreground tabular-nums">{caseloadSize}</b> student{caseloadSize === 1 ? "" : "s"}</span>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="an-title">Title</Label>
+              <Input id="an-title" value={announceTitle} maxLength={120}
+                onChange={(e) => setAnnounceTitle(e.target.value)}
+                placeholder="e.g. Scholarship essay clinic — Thursday 4pm"
+                autoFocus aria-label="Announcement title" aria-invalid={announceTitle.length > 0 && !annTitleOk} />
+              {announceTitle.length > 0 && !annTitleOk && (
+                <p className="text-[11px] text-destructive" aria-live="polite">Title needs at least 4 characters (up to 120).</p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="an-body" className="flex items-center justify-between">
+                Message
+                <span className="text-[10px] text-muted-foreground tabular-nums font-normal">{announceBody.length}/600</span>
+              </Label>
+              <Textarea id="an-body" value={announceBody} maxLength={600} rows={4}
+                onChange={(e) => setAnnounceBody(e.target.value)}
+                placeholder="What, when, and what they should do about it."
+                aria-label="Announcement body" aria-invalid={announceBody.length > 0 && !annBodyOk} />
+              {announceBody.length > 0 && !annBodyOk && (
+                <p className="text-[11px] text-destructive" aria-live="polite">Message needs at least 4 characters (up to 600).</p>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAnnounceOpen(false)}>Cancel</Button>
+            <Button onClick={sendAnnouncement} disabled={sendingAnn || !annTitleOk || !annBodyOk || caseloadSize === 0}
+              title={caseloadSize === 0 ? "Add students to your caseload first" : undefined}>
+              {sendingAnn ? "Sending…" : "Send announcement"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

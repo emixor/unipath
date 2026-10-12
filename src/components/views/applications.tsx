@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtDate, fmtMoney, fmtCompact, daysUntil, localIso } from "@/lib/api";
 import { PageBanner, EmptyState, DeadlineChip, SkeletonList } from "@/components/ui-extra";
@@ -11,8 +11,40 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck, ShieldCheck, Info, ListPlus } from "lucide-react";
-import type { Application, Task } from "@/lib/types";
+import { KanbanSquare, Plus, CalendarDays, GitCommitHorizontal, CheckCircle2, Circle, Trash2, BellRing, ChevronDown, AlertTriangle, UserCheck, ShieldCheck, Info, ListPlus, Download, CircleDollarSign, BadgePercent, HandCoins } from "lucide-react";
+import type { Application, Scholarship, Task } from "@/lib/types";
+import { detectStacking, stackingSentence, sortItems, type CalItem } from "@/lib/calendar-utils";
+import { buildIcs, downloadIcs, type IcsEvent } from "@/lib/ics";
+
+// ————— Fee honesty (R21-g) —————
+// The applications API now returns each university with a `fee` provenance
+// block (same shape serializeUniversity emits) and each application with a
+// `feeStatus`. null applicationFeeUSD = not in the record — rendered as
+// "check the official page", NEVER as $0 or a guessed number.
+
+type UniFeeBlock = { applicationFeeUSD?: number | null; waiverNote?: string; source?: string; verifiedAt?: string | null };
+type AppRow = Application & {
+  feeStatus?: string;
+  university: Application["university"] & { deadlines?: { intake: string; date: string; note: string }[]; fee?: UniFeeBlock };
+};
+
+const FEE_STATUSES = ["unpaid", "paid", "waiver-requested", "waived"] as const;
+const FEE_META: Record<string, { label: string; chip: string }> = {
+  unpaid: { label: "unpaid", chip: "bg-secondary text-secondary-foreground" },
+  paid: { label: "paid", chip: "bg-primary text-primary-foreground" },
+  "waiver-requested": { label: "waiver requested", chip: "bg-accent/15 text-accent" },
+  waived: { label: "waived", chip: "bg-transparent text-foreground/70 ring-1 ring-border" },
+};
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+// Color-coded calendar chips — same semantic mapping as the Planner board.
+const CAL_CHIP: Record<CalItem["kind"], string> = {
+  application: "bg-primary/15 text-primary",
+  scholarship: "bg-accent/15 text-accent",
+  task: "bg-secondary text-foreground/75",
+  event: "bg-foreground/10 text-foreground/75",
+};
+const CAL_LABEL: Record<CalItem["kind"], string> = { application: "Application", scholarship: "Scholarship", task: "Task", event: "Event" };
 
 // ————— Readiness check (deterministic, explainable — never a prediction) —————
 
@@ -139,7 +171,7 @@ const COLUMNS = [
 
 export function ApplicationsView() {
   const { go, toast } = useApp();
-  const [apps, setApps] = useState<Application[] | null>(null);
+  const [apps, setApps] = useState<AppRow[] | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [recs, setRecs] = useState<any[]>([]);
   const [unis, setUnis] = useState<any[]>([]);
@@ -149,7 +181,7 @@ export function ApplicationsView() {
 
   const load = () => {
     Promise.all([
-      api<{ applications: Application[] }>("/api/applications"),
+      api<{ applications: AppRow[] }>("/api/applications"),
       api<{ tasks: Task[] }>("/api/tasks"),
       api<{ recommenders: any[] }>("/api/recommenders"),
       api<{ universities: any[] }>("/api/universities"),
@@ -175,14 +207,77 @@ export function ApplicationsView() {
   const patchApp = async (id: string, body: any) => { await api("/api/applications", { method: "PATCH", body: { id, ...body } }); load(); };
   const deleteApp = async (id: string) => { await api("/api/applications", { method: "DELETE", body: { id } }); load(); toast({ title: "Removed" }); };
 
+  // Optimistic fee-status change — rolls back and explains itself on failure.
+  const setFeeStatus = async (id: string, feeStatus: string) => {
+    const prev = apps;
+    setApps((a) => a?.map((x) => (x.id === id ? { ...x, feeStatus } : x)) ?? null);
+    try {
+      await api("/api/applications", { method: "PATCH", body: { id, feeStatus } });
+      toast({ title: "Fee status updated", body: "The fee totals strip and this card now agree.", variant: "success" });
+    } catch (e: any) {
+      if (prev) setApps(prev);
+      toast({ title: "Could not update fee status", body: e.message, variant: "error" });
+    }
+  };
+
   if (apps === null) return <div className="py-10"><SkeletonList rows={6} /></div>;
 
   const urgentOrder = apps.filter((a) => a.deadline && daysUntil(a.deadline) >= 0 && daysUntil(a.deadline) <= 21).sort((a, b) => a.deadline!.localeCompare(b.deadline!));
+
+  // Fee totals — real recorded figures only. Universities without a fee in the
+  // record (applicationFeeUSD null) are excluded from every dollar amount;
+  // nothing is guessed. $0 is a legitimate recorded fee and shows as $0.
+  // BUG-2 (R21 QA): status counts (waiver requests / waived) span ALL
+  // applications regardless of whether the fee amount is recorded — the
+  // dollar sums stay fee-known-only.
+  const feeTotals = (() => {
+    let paidUSD = 0, outstandingUSD = 0, waiverRequests = 0, waived = 0, knownFees = 0;
+    for (const a of apps) {
+      const feeUSD = a.university.fee?.applicationFeeUSD;
+      if (a.feeStatus === "waiver-requested") waiverRequests += 1;
+      if (a.feeStatus === "waived") waived += 1;
+      if (feeUSD === null || feeUSD === undefined) continue;
+      knownFees += 1;
+      if (a.feeStatus === "paid") paidUSD += feeUSD;
+      else if (a.feeStatus === "waiver-requested") outstandingUSD += feeUSD;
+      else if (a.feeStatus !== "waived") outstandingUSD += feeUSD;
+    }
+    return { paidUSD, outstandingUSD, waiverRequests, waived, knownFees };
+  })();
 
   return (
     <div className="py-8 animate-fadein">
       <PageBanner kicker="Command Center" title="Applications, under command"
         lede="Kanban, calendar and timeline views of one cycle. Drag between columns; the prioritizer flags when deadlines stack. Everything timezone-aware and autosaved." />
+
+      {/* Fee totals strip — computed from recorded fees only; never a guess. */}
+      {feeTotals.knownFees === 0 ? (
+        <div className="mb-6 rounded-xl border hairline bg-secondary/30 px-4 py-3 flex items-start gap-2.5" role="group" aria-label="Fee totals">
+          <Info size={15} className="text-accent shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="text-[13px] leading-relaxed text-muted-foreground"><strong className="text-foreground">Fees: not in the record for your schools yet.</strong> UniPath never guesses a fee — when the Atlas has a recorded figure for one of your universities, totals appear here. Until then, check each official admissions page.</p>
+        </div>
+      ) : (
+        <div className="mb-6 rounded-xl border hairline bg-secondary/30 px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2" role="group" aria-label="Fee totals">
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Fees</span>
+          <span className="inline-flex items-center gap-1.5 text-sm" title="Sum of recorded application fees you've marked paid">
+            <CircleDollarSign size={15} className="text-primary" aria-hidden="true" />
+            <span className="text-[12.5px] text-muted-foreground">paid:</span>
+            <strong className="tabular-nums">{usd.format(feeTotals.paidUSD)}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-sm" title="Applications with a fee-waiver request in progress">
+            <BadgePercent size={15} className="text-accent" aria-hidden="true" />
+            <span className="text-[12.5px] text-muted-foreground">waiver requests:</span>
+            <strong className="tabular-nums">{feeTotals.waiverRequests}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-sm" title="Recorded fees not yet paid or waived. Universities with no fee in the record are never counted or guessed.">
+            <HandCoins size={15} className="text-foreground/70" aria-hidden="true" />
+            <span className="text-[12.5px] text-muted-foreground">outstanding (known fees):</span>
+            <strong className="tabular-nums">{usd.format(feeTotals.outstandingUSD)}</strong>
+          </span>
+          {feeTotals.waived > 0 && <span className="text-[11.5px] text-muted-foreground">· {feeTotals.waived} waived</span>}
+          <span className="ml-auto text-[11px] text-muted-foreground">from {feeTotals.knownFees} application{feeTotals.knownFees === 1 ? "" : "s"} with a recorded fee</span>
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-6 max-w-full overflow-x-auto tab-scroll" role="tablist" aria-label="Command Center views">
@@ -229,6 +324,7 @@ export function ApplicationsView() {
                         {a.deadline && (
                           <div className="mt-2"><DeadlineChip days={daysUntil(a.deadline)} /></div>
                         )}
+                        <FeeControl a={a} onSetFee={setFeeStatus} />
                         <div className="flex items-center justify-between mt-2.5">
                           <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{a.intake}</span>
                           {a.status === "decision" && (
@@ -295,6 +391,56 @@ export function ApplicationsView() {
         {/* ————— RECOMMENDERS ————— */}
         <TabsContent value="recommenders"><RecommendersBoard recs={recs} reload={load} /></TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+// ————— Fee control on each application card —————
+// Chip = current feeStatus (muted/primary/accent/outline), Select to change it.
+// Next to it, the university's recorded fee — or the honest "not in the record"
+// line. Waiver criteria from the Atlas shown when present.
+function FeeControl({ a, onSetFee }: { a: AppRow; onSetFee: (id: string, feeStatus: string) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const status = a.feeStatus && FEE_META[a.feeStatus] ? a.feeStatus : "unpaid";
+  const meta = FEE_META[status];
+  const fee = a.university.fee;
+  const feeUSD = fee?.applicationFeeUSD ?? null;
+  const waiverNote = fee?.waiverNote ?? "";
+  const feeTitle = `${fee?.source ? `Source: ${fee.source}` : "Source: not recorded"} · ${fee?.verifiedAt ? `fee verified ${fmtDate(fee.verifiedAt)}` : "not yet human-verified"}`;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Select
+        value={status}
+        disabled={busy}
+        onValueChange={async (v) => {
+          if (v === status) return;
+          setBusy(true);
+          try { await onSetFee(a.id, v); } finally { setBusy(false); }
+        }}
+      >
+        <SelectTrigger
+          className={`h-5 w-auto gap-1 rounded-full border-0 px-2 text-[9.5px] font-semibold uppercase tracking-wide ${meta.chip} [&>svg]:size-3 [&>svg]:opacity-70`}
+          aria-label={`Application fee status for ${a.university.name}: ${meta.label}. Change fee status.`}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {FEE_STATUSES.map((s) => (
+            <SelectItem key={s} value={s}>{FEE_META[s].label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {feeUSD === null ? (
+        <span className="text-[10.5px] italic text-muted-foreground" title="This application fee isn't in UniPath's record — never guessed. Check the official admissions page.">Fee: check official page</span>
+      ) : (
+        <span className="text-[10.5px] text-muted-foreground" title={feeTitle}>{usd.format(feeUSD)} fee</span>
+      )}
+      {waiverNote && (
+        <span className="basis-full flex items-start gap-1 text-[10px] leading-snug text-muted-foreground" title={`Waiver criteria · ${feeTitle}`}>
+          <Info size={10} className="text-accent shrink-0 mt-px" aria-hidden="true" />
+          <span className="line-clamp-2">{waiverNote}</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -384,48 +530,142 @@ function NewAppDialog({ unis, defaultStatus, onCreated }: { unis: any[]; default
   );
 }
 
-function CalendarBoard({ apps, tasks }: { apps: Application[]; tasks: Task[] }) {
+function CalendarBoard({ apps, tasks }: { apps: AppRow[]; tasks: Task[] }) {
+  const { toast } = useApp();
   const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+
+  // Scholarship deadlines come from the Atlas (GET /api/scholarships); task
+  // dues are the same GET /api/tasks payload the parent already holds fresh.
+  const [schols, setSchols] = useState<Scholarship[] | null>(null);
+  const [scholErr, setScholErr] = useState(false);
+  const loadSchols = () => {
+    setSchols(null); setScholErr(false);
+    api<{ scholarships: Scholarship[] }>("/api/scholarships")
+      .then((r) => setSchols(r.scholarships))
+      .catch(() => setScholErr(true));
+  };
+  useEffect(() => {
+    // Initial load: fetch without touching state synchronously (the rule
+    // against setState-in-effect). Retry button calls loadSchols instead.
+    let alive = true;
+    api<{ scholarships: Scholarship[] }>("/api/scholarships")
+      .then((r) => { if (alive) setSchols(r.scholarships); })
+      .catch(() => { if (alive) setScholErr(true); });
+    return () => { alive = false; };
+  }, []);
+
+  // One honest board: application deadlines + scholarship deadlines + open
+  // task dues (done tasks never appear). Invalid dates are skipped, never
+  // invented.
+  const allItems: CalItem[] = useMemo(() => {
+    const items: CalItem[] = [];
+    for (const a of apps) {
+      if (!a.deadline) continue;
+      const d = new Date(a.deadline);
+      if (Number.isNaN(d.getTime())) continue;
+      items.push({ id: `app-${a.id}`, kind: "application", title: `${a.university.name} — application deadline`, detail: a.program, date: d.toISOString(), ref: "applications", feeStatus: a.feeStatus });
+    }
+    for (const s of schols ?? []) {
+      if (!s?.deadline) continue;
+      const d = new Date(s.deadline);
+      if (Number.isNaN(d.getTime())) continue;
+      items.push({ id: `sch-${s.id}`, kind: "scholarship", title: s.name, detail: s.provider, date: d.toISOString(), ref: "scholarships" });
+    }
+    for (const t of tasks) {
+      if (!t.due || t.done) continue;
+      const d = new Date(t.due);
+      if (Number.isNaN(d.getTime())) continue;
+      items.push({ id: `task-${t.id}`, kind: "task", title: t.title, date: d.toISOString(), ref: "applications" });
+    }
+    return sortItems(items);
+  }, [apps, schols, tasks]);
+
+  const stacking = useMemo(() => detectStacking(allItems), [allItems]);
+
+  const exportIcs = () => {
+    if (allItems.length === 0) return;
+    const events: IcsEvent[] = allItems.map((it) => {
+      // Local calendar day — matches what the grid shows for each item.
+      const d = new Date(it.date);
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return { uid: it.id, title: it.title, allDayDate: day, description: [CAL_LABEL[it.kind], it.detail].filter(Boolean).join(" · ") };
+    });
+    downloadIcs(buildIcs(events, "UniPath — applications calendar"), "unipath-applications.ics");
+    toast({ title: "Calendar exported", body: `${events.length} dated item${events.length === 1 ? "" : "s"} written to unipath-applications.ics — drops into Google Calendar, Outlook or any ICS app.`, variant: "success" });
+  };
+
   const year = month.getFullYear(); const mon = month.getMonth();
   const first = new Date(year, mon, 1);
   const startDay = (first.getDay() + 6) % 7;
   const daysInMonth = new Date(year, mon + 1, 0).getDate();
   const cells: (Date | null)[] = [...Array(startDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => new Date(year, mon, i + 1))];
 
-  const eventsFor = (d: Date) => {
-    const appsOnDay = apps.filter((a) => a.deadline && new Date(a.deadline).toDateString() === d.toDateString());
-    const tasksOnDay = tasks.filter((t) => t.due && !t.done && new Date(t.due).toDateString() === d.toDateString());
-    return { appsOnDay, tasksOnDay };
-  };
+  const itemsFor = (d: Date) => allItems.filter((it) => new Date(it.date).toDateString() === d.toDateString());
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4 max-w-3xl">
+      {/* Stacking warning — accent-tinted, capped at 2 banners (same detector as the Planner). */}
+      {stacking.length > 0 && (
+        <div className="mb-4 space-y-2 max-w-4xl" role="status" aria-label="Deadline stacking warnings">
+          {stacking.slice(0, 2).map((w) => (
+            <div key={w.weekStart} className="flex items-start gap-2.5 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3">
+              <AlertTriangle size={15} className="text-accent mt-0.5 shrink-0" aria-hidden="true" />
+              <p className="text-[13px] leading-relaxed text-foreground/85">{stackingSentence(w)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 max-w-4xl">
         <h3 className="font-display text-lg font-semibold">{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
-        <div className="flex gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon - 1, 1))}>←</Button>
-          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon + 1, 1))}>→</Button>
+        <div className="flex items-center gap-1.5">
+          <div className="hidden sm:flex items-center gap-3 mr-3" aria-hidden="true">
+            {(["application", "scholarship", "task"] as const).map((k) => (
+              <span key={k} className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                <span className={`inline-block w-2 h-2 rounded-sm ${k === "application" ? "bg-primary/60" : k === "scholarship" ? "bg-accent/60" : "bg-foreground/30"}`} />
+                {CAL_LABEL[k]}
+              </span>
+            ))}
+          </div>
+          <Button variant="outline" size="sm" onClick={exportIcs} disabled={allItems.length === 0}
+            aria-label={`Export all ${allItems.length} dated items as unipath-applications.ics calendar file`}>
+            <Download size={13} className="mr-1.5" /> Export .ics
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon - 1, 1))} aria-label="Previous month">←</Button>
+          <Button variant="outline" size="sm" onClick={() => setMonth(new Date(year, mon + 1, 1))} aria-label="Next month">→</Button>
         </div>
       </div>
+      {scholErr && (
+        <div className="mb-3 text-[12px] text-muted-foreground flex items-center gap-1.5" role="status">
+          <Info size={12} className="text-accent shrink-0" aria-hidden="true" />
+          <span>Scholarship deadlines couldn't be loaded — the board still shows applications and tasks.</span>
+          <button className="text-primary hover:underline underline-offset-2 font-medium" onClick={loadSchols} aria-label="Retry loading scholarship deadlines">retry</button>
+        </div>
+      )}
+      {!scholErr && schols === null && <div className="mb-3 text-[12px] text-muted-foreground" role="status">Loading scholarship deadlines…</div>}
       <div className="grid grid-cols-7 gap-1.5 max-w-4xl">
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="text-[10px] uppercase tracking-wider text-muted-foreground text-center pb-1">{d}</div>)}
         {cells.map((d, i) => {
           if (!d) return <div key={i} />;
-          const { appsOnDay, tasksOnDay } = eventsFor(d);
+          const dayItems = itemsFor(d);
           const isToday = d.toDateString() === new Date().toDateString();
           return (
             <div key={i} className={`min-h-[76px] rounded-lg border hairline p-1.5 text-xs ${isToday ? "border-primary bg-primary/5" : "bg-card"}`}>
               <div className={`font-medium mb-1 ${isToday ? "text-primary" : ""}`}>{d.getDate()}</div>
-              {appsOnDay.map((a) => (
-                <div key={a.id} className="truncate rounded px-1 py-0.5 mb-0.5 bg-accent/12 text-accent text-[10px] font-medium" title={`${a.university.name} deadline`}>{a.university.name}</div>
+              {dayItems.slice(0, 4).map((it) => (
+                <div key={it.id} className={`truncate rounded px-1 py-0.5 mb-0.5 text-[10px] font-medium ${CAL_CHIP[it.kind]}`}
+                  title={[it.title, it.detail, it.feeStatus ? `fee ${it.feeStatus}` : null].filter(Boolean).join(" · ")}
+                  aria-label={`${CAL_LABEL[it.kind]}: ${it.title}${it.detail ? ` — ${it.detail}` : ""}${it.feeStatus ? `, fee ${it.feeStatus}` : ""}`}>
+                  {it.title}
+                </div>
               ))}
-              {tasksOnDay.slice(0, 2).map((t) => (
-                <div key={t.id} className="truncate rounded px-1 py-0.5 bg-secondary text-[10px]" title={t.title}>{t.title}</div>
-              ))}
+              {dayItems.length > 4 && <div className="text-[9.5px] text-muted-foreground px-1">+{dayItems.length - 4} more</div>}
             </div>
           );
         })}
       </div>
+      {allItems.length === 0 && (
+        <p className="mt-4 text-[12.5px] text-muted-foreground max-w-3xl">Nothing dated yet — application deadlines, scholarship deadlines and open task dues will land here as you add them.</p>
+      )}
     </div>
   );
 }

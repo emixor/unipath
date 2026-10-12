@@ -334,7 +334,7 @@ export function DocumentsView() {
                   {feedbackOpen ? <ChevronUp size={12} className="ml-1" /> : <ChevronDown size={12} className="ml-1" />}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={saveNow}><Save size={13} className="mr-1" /> Save version</Button>
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(active.id)}><Trash2 size={13} /></Button>
+                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(active.id)} aria-label={`Delete document ${active.name}`}><Trash2 size={13} /></Button>
               </div>
               {recovered && (
                 <div className="border-b hairline bg-accent/8 px-4 py-3 flex flex-wrap items-center gap-3 animate-rise" role="alert">
