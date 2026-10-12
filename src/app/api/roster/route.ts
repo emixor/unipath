@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse } from "@/lib/server-utils";
-import { readBody, requiredId } from "@/lib/validate";
+import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 import { computeCaseloadReadiness, type CaseloadReadinessRow } from "@/lib/caseload-readiness";
 import type { ReadinessUniversity } from "@/lib/readiness";
 
@@ -417,6 +417,9 @@ export async function POST(req: NextRequest) {
       create: { counselorId: user.id, studentId: b.studentId },
       update: {},
     });
+    let taskDue: Date | null = null;
+    const badTaskDate = dateOr400(b.due, (d) => { taskDue = d; });
+    if (badTaskDate) return badTaskDate;
     const task = await db.task.create({
       data: {
         userId: b.studentId,
@@ -424,7 +427,7 @@ export async function POST(req: NextRequest) {
         detail: typeof b.detail === "string" ? b.detail.slice(0, 2000) : "",
         applicationId: b.applicationId || null,
         estimateMins: Number(b.estimateMins ?? 0),
-        due: b.due ? new Date(b.due) : null,
+        due: taskDue,
         assignedBy: user.name, assignedById: user.id, assignedAt: new Date(),
       },
     });

@@ -452,3 +452,76 @@ Stage Summary:
 - Mirror B: fully green end-to-end.
 - Key decisions: provisioning is additive-only + strictly gated (never touches populated DBs, UNIPATH_BOOT_SEED=false opt-out); tripwire over silent refill (detecting data loss beats masking it); PATCH vs PUT verb split documented (PATCH = settings toggles only).
 - Next-phase priorities: redeploy URL A; investigate dev-wedge root cause if it recurs (Turbopack dev); watch the REFUSING-to-seed log line as a data-loss signal.
+---
+Task ID: 20-c
+Agent: competitive-research
+Task: Phase 5 competitive intelligence per QA_AUDIT_PROMPT.md.
+
+Work Log:
+- Read README.md for UniPath feature set (Path/Atlas/People, AI counselor, Decision Desk, counselor desk).
+- Ran 16 web searches via z-ai CLI: Common App, UCAS fees, Cialfo/BridgeU/UniFrog, CollegeVine, Slate, AdmitSee, Khanmigo, Empowerly, Fastweb/Scholarships.com, DAAD/ScholarshipPortal, uni-assist, Notion/Trello trackers, AI-essay ethics policies, OSS GitHub landscape.
+- GitHub API repo searches ("college application tracker": 1,245 hits, none maintained/relevant; "university admission recommendation system": 18 hits, all ≤2-star student projects, dormant) — no live FOSS competitor found.
+- Direct fetches: technolutions.com/licensing (full pricing table captured); ucas.com + khanmigo.ai + commonapp.org direct fetches JS-blocked → verified via official-domain search snippets instead; marked accordingly.
+- No code modified; research only.
+
+Stage Summary:
+- Market is bifurcated: student-side tools (CollegeVine free-freemium, Fastweb ad-funded, Notion templates) vs. institution-side SaaS (Slate $30k–$175k/yr verified; Cialfo/BridgeU/UniFrog school-paid, quote-based). Nothing serves students directly across countries.
+- Verified: Slate tiers from $30k/yr (technolutions.com/licensing, 2026-10-12); UCAS fee £34.50 for 2027 cycle (ucas.com FAQ snippet); Khanmigo $4/mo or $44/yr (khanmigo.ai snippet + UC library guide).
+- Gap confirmed: zero maintained open-source full-journey platforms; nobody targets low-bandwidth/offline or non-US grading systems; wellbeing check-ins unique to UniPath.
+- Top differentiators: (1) only FOSS/self-hostable player; (2) global-first multi-country + 8 grading systems; (3) policy-aligned ethical AI (refuses ghostwriting, labeled engines, banded estimates) as institutions penalize AI-written essays (arXiv 2026).
+- Next actions: none for this task — findings delivered in final report.
+---
+Task ID: 20-d
+Agent: static-security-audit
+Task: Code-level security/engineering audit + safe local probe battery.
+
+Work Log:
+- Read worklog R13-R19 + SECURITY_FINDINGS.md (SEC-01..20 context); no file modifications; no DB writes.
+- IDOR sweep of all 33 API routes: every by-id mutation enforces owner equality (findUnique → userId!==me → 404) or scoped where/updateMany; session always read server-side via lib/session.ts; no route trusts body userId. roster/verification/roadmap-proposals role+caselage gates intact. No new IDOR.
+- Auth review: scrypt+timingSafeEqual, enumeration-safe generic 401s + dummy verify, demo-domain gate, hashed single-use AuthTokens, reset revokes all sessions, layered limiters (IP 15/5min, email 8/5min, signup 5/h, recovery 20/h before brute-force limiter). Solid.
+- Probe battery (16 requests, 0×429, throwaway jar deleted): universities 200 · readiness/notifications/roster unauth 401 · posts no-auth 401 · cross-site+evil Origin 403 · same-origin no-cookie 401 (auth-before-CSRF order correct) · legacy Origin mismatch 403 · 2.1MB 413 · malformed JSON authed 400 · demo login 200 · roster as student 403 · profile {"role":"admin"} 400 (SEC-001 holds) · **POST /api/tasks due:"garbage-date" → 500 (new AUD-01, CONFIRMED)**.
+- Code-read findings: AUD-02 session tokens stored raw (AuthToken hashed — inconsistent), AUD-03 pacts/wellbeing PATCH fan-out notify() without limiter, AUD-04 portfolio ?public=1 default-public visibility, AUD-05 missing FK indexes (Task/Application/Message/Notification/VaultDoc), AUD-06 Offer money as Float + free-string enums, AUD-07 email-log reset-link residual. No dangerouslySetInnerHTML beyond accepted SEC-14 (chart theme config). No req.json() anywhere — readBody universal. No secret leakage in logs.
+
+Stage Summary:
+- 1 new CONFIRMED finding (AUD-01 P3: unguarded new Date() → 500 in tasks/applications/offers/recommenders/roster task-assign; events is the only route with a validity guard — fix = shared validDate() in lib/validate.ts) + 6 P3 SUSPECTED/code-read findings, no P0/P1/P2.
+- All previously-closed items re-verified holding under probes (SEC-001/003/004/005, PATCH-25 CSRF, PATCH-26 boot seed). Residual risks unchanged: limiter fail-open, in-memory relay presence, raw-token-in-log email fallback, session tokens unhashed at rest.
+---
+Task ID: 20-a
+Agent: browser-QA (URL A)
+Task: Production URL A deployed QA per QA_AUDIT_PROMPT.md (PATCH-26 verification, personas P1/P3/P7, write paths, AI honesty, mobile spot check).
+
+Work Log:
+- Audit-only session (no code changes) on https://g1r1v8a69mu1-d.space-z.ai/ via agent-browser session `unipath-audit-a`; error collector installed at every stage; evidence in docs/audit-evidence/urla/ (11 screenshots).
+- C1 Cold load: hydrated (window.next=object), 15 nonced scripts, hero + 4 doors render, 0 console errors. C2 PATCH-26: Amara demo door worked FIRST TRY — no 404/503, no retry; full dashboard rendered. VERIFIED.
+- C3 P1 fresh signup: qa.p1.a@unipath.demo rejected 400 "That address is reserved for UniPath demo accounts." (good validation); used qa.p1.a.20a@qahead.example. 4-step onboarding done (Netherlands/CS/85% → live "≈3.40/4.0 GPA · strong band"). Cold-start guidance present ("exploring phase — the Atlas is your friend" + Explore Atlas/Run audit/roadmap CTAs). Delete account confirm-gated (DELETE typed; button disabled until) → user:null after.
+- C4 P3 scholarships: match % WITH reasons (level/country=Nigeria/field/essay-notice); countdowns (28d/88d/148d). C5 P7: 14-day triage banner ("3 deadlines… order that matters"), kanban 5 columns + OFFER badge, subtask toggle → PATCH 200 → reload → API done:true + UI line-through (PATCH-24 regression PASS); readiness tool honest (provenance Wikidata+WHED, change-detect line, "never a prediction", Turn-into-tasks).
+- C6 writes over public HTTPS: community post created+rendered; like 112→113; DM sent, chip "live — connected", message rendered. Zero 403/CSRF failures; only non-2xx all session = 2 intentional 400s.
+- C7 AI counselor: audit 100/100 with "AI MODEL" label, no invented citations; essay coach REFUSED full-essay ghostwriting verbatim ("academically dishonest…") + rubric 6.0/10 + provenance line ("Narrative by the connected language model; scores by the rule-based rubric").
+- C8 mobile 375x812: scrollWidth exactly 375 on dashboard + atlas. C9 final sweep: window.__errs=[] everywhere; browser console EMPTY; 132 requests 200.
+
+Stage Summary:
+- Verdict: 9/9 checks PASS. PATCH-26 demo doors on production: YES (worked first try, fully seeded workspace).
+- Bugs found: 0×P0/P1; 3×P3 — (1) own community post has no delete control (QA post left on Amara, like+DM residual, same accepted demo-drift class as R16/R19); (2) onboarding country quick-pick button click didn't visibly update selection (dropdown works); (3) @unipath.demo reserved-domain blocks the prompt's suggested QA email (by design — note for future prompts).
+- Limitations: 503-while-provisioning path untestable (DB already seeded); toast at onboarding completion not directly captured (timing); admission-estimate/mock-interview/gap-analysis tabs, Decision Desk, email verification, Lighthouse out of scope.
+---
+Task ID: 20-b
+Agent: browser-QA (local + mirror)
+Task: Local persona QA (P2/P4/P6/P8), adversarial battery, responsive/dark/keyboard sweep, mirror write spot check.
+
+Work Log:
+- A P2 Atlas: Oxford search card renders structured data ($44,940 INTL, $14,500 living, 17.5% accept, PPE/Law/CS, English OK); detail = magazine layout + cost rail ($59,440/yr total, domestic $23,750) + deadlines-by-intake (UCAS Oct 15 2026) + requirements (IELTS 7.5, MAT/TSA, interviews) + provenance ("Data: Wikidata + univ.cc (WHED) · Last verified Jun 6, 2026 · Community-maintained, non-authoritative"). GAP: no scholarship links on detail page. Compare: cap 4 confirmed ("Up to four"), 4 schools (Oxford/Cambridge/MIT/Harvard) table OK, scrollWidth 1280=iw. Shortlist Oxford persists after reload. PASS.
+- B P4 signup: @unipath.demo REJECTED with inline "That address is reserved for UniPath demo accounts." (good guard; used student.example.edu). Onboarding: India+CS+87% → LIVE band "≈ 3.48 / 4.0 GPA equivalent · strong band" + cross-conversion table (% ↔ US 4.0 ↔ IB ↔ A-Lvl ↔ Abitur ↔ Bac ↔ CGPA ↔ Gaokao). Cold-start dashboard: all-zero counters + guiding empty states. Delete: confirm-gated ("Type DELETE", button disabled until typed) → landing + user:null. PASS (email deviation noted).
+- C P6: NO free-text "ask" tool exists (/api/ai actions = audit|estimate|essay|interview|gap|plan|parse-offer). Gap analysis ran (structured 90-day plan, "You are at or above cohort bands…"), but ambiguous biology-vs-design question cannot be entered anywhere. Engine disclosure: page-level "Language model connected…"; essay rubric carries "AI MODEL" chip + "Narrative by the connected language model; scores by the rule-based rubric." No per-result chip in gap tool. PARTIAL — P6 unachievable as scripted.
+- D P8: Export JSON = real file (Content-Disposition unipath-export-2026-10-12.json; profile/applications/tasks/documents/roadmaps/portfolio/posts/comments/messages/badges/aiSessions/activity). Deletion confirm-gated. Engine labels found (above). Wiki honesty: "REVIEWED ✓", "community-reviewed · updated Oct 12, 2026", "Guides are community wiki — flag anything outdated…"; uni pages "non-authoritative — always confirm with the university". /reset exists with recovery copy. PASS.
+- E adversarial: empty post → button disabled, no request (PASS). 3,145-char post → posted, server silently truncates to 3000 (code: content.slice(0,3000)) with no client warning, no layout break (sw=1280). Triple-rapid Post click → **3 duplicate rows** (API confirmed; no client disable, no idempotency key) — deleted all 3 via DELETE. DELETE /api/posts with {id:null} → 500 (posts route not covered by SEC-003 requiredId guard). Essay coach REFUSES ghostwrite verbatim ("I cannot write your essay for you…") + rubric 5.7/10. Empty essay submit disabled. DM draft: LOST after reload (no localStorage mirror — vault-only); no ls/ss keys at all. Back/forward: SPA views make no history entries — Back exits to previous real URL (/reset), view state not restorable; no crash. Cross-tab logout: tab1 no white-screen, no JS errors, GET feed 200, POST → 401 with NO visible toast (silent failure). Direct /dashboard logged-out → clean Next 404 (no crash; app is single-route so no deep links). Keyboard: 6 tab stops, logical order, 2px visible focus ring, Enter activates demo door. Empty optional field save → PUT /api/profile 200. Battery: PARTIAL (dupes bug + silent 401 + 500 on bad DELETE id).
+- F responsive: 375/768/1920 × dashboard+atlas+community → scrollWidth===innerWidth everywhere (7/7 checks). PASS.
+- G dark Ember: html.dark, body rgb(21,21,26)/rgb(236,232,224), legible headings/muted text sampled; dashboard/atlas/counselor screenshots; toggled back to Paper (ls unipath-theme=light). PASS.
+- H mirror: demo door login works over public HTTPS; like 112→113 PERSISTS after reload (write path OK). Socket chip stuck "reconnecting…" on BOTH mirror and local — /api/socket-relay → 502 "chat relay unreachable" (relay process down this session; UI degrades gracefully, zero JS errors). PASS (write) / FAIL (socket env).
+- I console: ZERO page errors on local + mirror; only dev HMR/Fast-Refresh info logs. __errs [] everywhere.
+- Hygiene: QA Intl account deleted (confirmed user:null); 4 test posts deleted (1 long + 3 dupes, 200s); Amara's city restored to Lagos; Oxford shortlist addition + 1 mirror like left as demo-state drift (same class as R16/R19 probes). No code modified.
+
+Stage Summary:
+- 8/9 sections PASS (A,B,D,F,G,H-write,E-partial), C PARTIAL (no ask tool), E carries the only real bugs.
+- Bugs: (P1) chat relay 502/unreachable — real-time DMs down locally AND on mirror (graceful chip, no errors); (P2) triple-click composer creates duplicate posts; (P2) DELETE /api/posts {id:null} → 500 (missing requiredId guard — SEC-003 class not applied to posts); (P3) cross-tab/cross-session 401 writes fail silently (no toast); (P3) 3000-char silent server truncation, no client counter; (P3) no free-text AI ask tool for undecided-major persona; (P3) no scholarship links on university detail; (P3) DM draft lost on reload (vault draft-mirror doesn't extend to messages); (P3) SPA views create no history entries (Back exits app); (P3) @unipath.demo signup blocked — demo-email personas can't self-signup (by design, but P4 scripting must use another domain).
+- Persona outcomes: P2 yes; P4 yes minus demo-domain email; P6 NO (cannot ask ambiguous question — gap tool only takes structured inputs); P8 yes (export/delete/labels/reset all real).
+- Evidence: 24 screenshots under docs/audit-evidence/local/ (a1–a5, b1–b2, c1, d1, e1–e4, f1–f7, g1–g3, h1).

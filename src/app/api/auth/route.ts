@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { SESSION_COOKIE, createSession, currentUserFromRequest, sessionCookie, clearSessionCookie } from "@/lib/session";
+import { SESSION_COOKIE, createSession, currentUserFromRequest, sessionCookie, clearSessionCookie, hashSessionToken } from "@/lib/session";
 import { serializeUser, touchStreak } from "@/lib/server-utils";
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "crypto";
 import { readBody, boundedTrim } from "@/lib/validate";
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
   // session. It's idempotent and self-scoped, so it sits before the limiter.
   if (action === "logout") {
     const token = req.cookies.get(SESSION_COOKIE)?.value;
-    if (token) await db.session.deleteMany({ where: { token } });
+    if (token) await db.session.deleteMany({ where: { tokenHash: hashSessionToken(token) } });
     const res = Response.json({ ok: true });
     res.headers.append("Set-Cookie", clearSessionCookie());
     return res;

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { FX_TO_USD } from "@/lib/fx";
-import { readBody } from "@/lib/validate";
+import { readBody, dateOr400 } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -91,6 +91,9 @@ export async function POST(req: NextRequest) {
   if (!b.program?.trim()) return Response.json({ error: "Offer needs a program name" }, { status: 400 });
   const uni = await db.university.findUnique({ where: { id: b.universityId } });
   if (!uni) return Response.json({ error: "University not found" }, { status: 400 });
+  let decideBy: Date | null = null;
+  const badDate = dateOr400(b.decideBy, (d) => { decideBy = d; });
+  if (badDate) return badDate;
   const offer = await db.offer.create({
     data: {
       userId: user.id, universityId: b.universityId, program: b.program.trim(),
@@ -100,7 +103,7 @@ export async function POST(req: NextRequest) {
       scholarshipAmount: Number(b.scholarshipAmount) || 0,
       scholarshipRenewable: b.scholarshipRenewable ?? true,
       conditional: b.conditional ?? false,
-      decideBy: b.decideBy ? new Date(b.decideBy) : null,
+      decideBy,
       notes: b.notes ?? "",
     },
     include: { university: { select: UNI_SELECT } },
@@ -133,7 +136,7 @@ export async function PATCH(req: NextRequest) {
   for (const k of ["scholarshipRenewable", "conditional"]) {
     if (b[k] !== undefined) data[k] = !!b[k];
   }
-  if (b.decideBy !== undefined) data.decideBy = b.decideBy ? new Date(b.decideBy) : null;
+  if (b.decideBy !== undefined) { const bad = dateOr400(b.decideBy, (d) => { data.decideBy = d; }); if (bad) return bad; }
   const offer = await db.offer.update({
     where: { id: b.id }, data,
     include: { university: { select: UNI_SELECT } },

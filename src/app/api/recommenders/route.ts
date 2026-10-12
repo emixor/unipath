@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
-import { readBody, requiredId } from "@/lib/validate";
+import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -21,10 +21,13 @@ export async function POST(req: NextRequest) {
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
   if (!b.name?.trim()) return Response.json({ error: "Recommender needs a name" }, { status: 400 });
+  let due: Date | null = null;
+  const badDate = dateOr400(b.due, (d) => { due = d; });
+  if (badDate) return badDate;
   const rec = await db.recommender.create({
     data: {
       userId: user.id, name: b.name.trim(), email: b.email ?? "", relationship: b.relationship ?? "",
-      due: b.due ? new Date(b.due) : null, note: b.note ?? "",
+      due, note: b.note ?? "",
     },
   });
   return Response.json({ recommender: rec });
@@ -43,7 +46,7 @@ export async function PATCH(req: NextRequest) {
   const data: any = {};
   if (b.status) data.status = b.status;
   if (b.note !== undefined) data.note = b.note;
-  if (b.due !== undefined) data.due = b.due ? new Date(b.due) : null;
+  if (b.due !== undefined) { const bad = dateOr400(b.due, (d) => { data.due = d; }); if (bad) return bad; }
   if (b.remind) data.lastReminderAt = new Date();
   const rec = await db.recommender.update({ where: { id }, data });
   if (b.remind) {

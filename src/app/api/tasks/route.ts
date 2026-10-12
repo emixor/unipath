@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
-import { readBody, requiredId } from "@/lib/validate";
+import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 import { parseSubtasks, stringifySubtasks } from "@/lib/task-serialize";
 
 export const runtime = "nodejs";
@@ -25,13 +25,16 @@ export async function POST(req: NextRequest) {
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
   if (!b.title?.trim()) return Response.json({ error: "Task needs a title" }, { status: 400 });
+  let due: Date | null = null;
+  const bad = dateOr400(b.due, (d) => { due = d; });
+  if (bad) return bad;
   const task = await db.task.create({
     data: {
       userId: user.id, title: b.title.trim(), detail: b.detail ?? "",
       applicationId: b.applicationId || null,
       subtasks: JSON.stringify(b.subtasks ?? []),
       estimateMins: Number(b.estimateMins ?? 0),
-      due: b.due ? new Date(b.due) : null,
+      due,
     },
   });
   return Response.json({ task });
@@ -52,7 +55,7 @@ export async function PATCH(req: NextRequest) {
   if (b.detail !== undefined) data.detail = b.detail;
   if (b.done !== undefined) data.done = !!b.done;
   if (b.subtasks !== undefined) data.subtasks = stringifySubtasks(b.subtasks);
-  if (b.due !== undefined) data.due = b.due ? new Date(b.due) : null;
+  if (b.due !== undefined) { const bad = dateOr400(b.due, (d) => { data.due = d; }); if (bad) return bad; }
   if (b.estimateMins !== undefined) data.estimateMins = Number(b.estimateMins);
   if (b.applicationId !== undefined) data.applicationId = b.applicationId || null;
   const task = await db.task.update({ where: { id }, data });

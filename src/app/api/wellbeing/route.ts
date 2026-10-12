@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge, touchStreak, notify } from "@/lib/server-utils";
 import { readBody } from "@/lib/validate";
+import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -115,6 +116,10 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  // Mood-sharing changes fan out a notification to every active pact partner —
+  // rate-capped so toggling can't be used to spam them (AUD-03).
+  const limited = await limitOr429(req, `u:${user.id}:wellbeing-share`, 20, 3_600_000);
+  if (limited) return limited;
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;

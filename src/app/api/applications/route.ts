@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
-import { readBody, requiredId } from "@/lib/validate";
+import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 
 export const runtime = "nodejs";
 
@@ -34,12 +34,15 @@ export async function POST(req: NextRequest) {
   if (!b.universityId || !b.program) return Response.json({ error: "University and program are required" }, { status: 400 });
   const uni = await db.university.findUnique({ where: { id: b.universityId } });
   if (!uni) return Response.json({ error: "That university doesn't exist in the Atlas" }, { status: 400 });
+  let deadline: Date | null = null;
+  const badDate = dateOr400(b.deadline, (d) => { deadline = d; });
+  if (badDate) return badDate;
   const app = await db.application.create({
     data: {
       userId: user.id, universityId: b.universityId, program: b.program,
       degree: b.degree ?? "bachelor", intake: b.intake ?? "Fall 2026",
       status: STATUSES.includes(b.status) ? b.status : "shortlisted",
-      deadline: b.deadline ? new Date(b.deadline) : null, notes: b.notes ?? "",
+      deadline, notes: b.notes ?? "",
       priority: Number(b.priority ?? 9),
     },
     include: { university: { select: { name: true, country: true, city: true, slug: true } } },
@@ -64,7 +67,7 @@ export async function PATCH(req: NextRequest) {
   if (b.program !== undefined) data.program = b.program;
   if (b.notes !== undefined) data.notes = b.notes;
   if (b.priority !== undefined) data.priority = Number(b.priority);
-  if (b.deadline !== undefined) data.deadline = b.deadline ? new Date(b.deadline) : null;
+  if (b.deadline !== undefined) { const bad = dateOr400(b.deadline, (d) => { data.deadline = d; }); if (bad) return bad; }
   if (b.intake !== undefined) data.intake = b.intake;
   const app = await db.application.update({ where: { id }, data, include: { university: { select: { name: true, country: true, city: true, slug: true } } } });
   if (b.status === "submitted") await awardBadge(user.id, "submitted-first");

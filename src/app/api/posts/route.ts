@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify, awardBadge, touchStreak } from "@/lib/server-utils";
-import { readBody } from "@/lib/validate";
+import { readBody, requiredId } from "@/lib/validate";
 import { limitOr429 } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -80,6 +80,19 @@ export async function POST(req: NextRequest) {
   const b = _body.data as any;
   const content = String(b.content ?? "").trim();
   if (!content) return Response.json({ error: "Write something first" }, { status: 400 });
+  // Duplicate-submit guard: rapid multi-clicks can outrun the client's
+  // in-flight disabled state (automation taps, laggy renders). If the same
+  // author posted the exact same text within the last 15s, return the
+  // original instead of creating a twin row.
+  const twin = await db.post.findFirst({
+    where: {
+      authorId: me.id,
+      content: content.slice(0, 3000),
+      createdAt: { gte: new Date(Date.now() - 15_000) },
+    },
+    include: { author: { select: { id: true, name: true, role: true, avatarHue: true, verified: true, country: true } }, _count: { select: { comments: true } } },
+  });
+  if (twin) return Response.json({ post: serPost({ ...twin, likes: [], bookmarks: [] }, me.id), duplicate: true });
   const post = await db.post.create({
     data: {
       authorId: me.id, content: content.slice(0, 3000),
@@ -106,7 +119,9 @@ export async function PATCH(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const post = await db.post.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "A valid post id is required." }, { status: 400 });
+  const post = await db.post.findUnique({ where: { id } });
   if (!post) return Response.json({ error: "Post not found" }, { status: 404 });
 
   if (b.op === "like") {
@@ -138,8 +153,10 @@ export async function DELETE(req: NextRequest) {
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
-  const post = await db.post.findUnique({ where: { id: b.id } });
+  const id = requiredId(b.id);
+  if (!id) return Response.json({ error: "A valid post id is required." }, { status: 400 });
+  const post = await db.post.findUnique({ where: { id } });
   if (!post || post.authorId !== me.id) return Response.json({ error: "Not found" }, { status: 404 });
-  await db.post.delete({ where: { id: b.id } });
+  await db.post.delete({ where: { id } });
   return Response.json({ ok: true });
 }

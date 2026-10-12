@@ -1,17 +1,30 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { cookies } from "next/headers";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 
 export const SESSION_COOKIE = "unipath_session";
 
 /** 30 days, matching createSession. */
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
+/**
+ * Sessions are stored by SHA-256 of the cookie token (AUD-02 — matches the
+ * AuthToken scheme from SEC-005). The cookie value itself is the only place
+ * the raw token ever exists, so a database-file read cannot be replayed as
+ * a live session.
+ */
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/** Logout/revocation paths hash the cookie token to target the stored row. */
+export const hashSessionToken = hashToken;
+
 export async function currentUserFromRequest(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const session = await db.session.findUnique({ where: { token }, include: { user: true } });
+  const session = await db.session.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
   if (!session) return null;
   if (session.expiresAt < new Date()) {
     await db.session.delete({ where: { id: session.id } }).catch(() => {});
@@ -24,7 +37,7 @@ export async function currentUserFromCookies() {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const session = await db.session.findUnique({ where: { token }, include: { user: true } });
+  const session = await db.session.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
   if (!session) return null;
   if (session.expiresAt < new Date()) return null;
   return session.user;
@@ -38,7 +51,7 @@ export async function currentUserFromCookies() {
 export async function createSession(userId: string, device = "") {
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  await db.session.create({ data: { token, userId, expiresAt, device } });
+  await db.session.create({ data: { tokenHash: hashToken(token), userId, expiresAt, device } });
   return { token, expiresAt };
 }
 

@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Rss, Heart, MessageSquare, Bookmark, Send, EyeOff, BookOpen, X, AtSign, Clock } from "lucide-react";
+import { Rss, Heart, MessageSquare, Bookmark, Send, EyeOff, BookOpen, X, AtSign, Clock, Trash2 } from "lucide-react";
 import type { FeedPost } from "@/lib/types";
 
 export function CommunityView({ saved }: { saved?: boolean }) {
@@ -43,6 +43,16 @@ export function CommunityView({ saved }: { saved?: boolean }) {
       load(); toast({ title: isStory ? "Story shared — you're a lighthouse" : "Posted", variant: "success" });
     } catch (e: any) { toast({ title: e.message, variant: "error" }); }
     finally { setPosting(false); }
+  };
+
+  const removePost = async (p: FeedPost) => {
+    // Deleting your own words should never be a one-tap accident.
+    if (!window.confirm("Delete this post? This cannot be undone.")) return;
+    try {
+      await api("/api/posts", { method: "DELETE", body: { id: p.id } });
+      setPosts((ps) => ps?.filter((x) => x.id !== p.id) ?? null);
+      toast({ title: "Post deleted", variant: "success" });
+    } catch (e: any) { toast({ title: e.message, variant: "error" }); }
   };
 
   const like = async (p: FeedPost) => {
@@ -97,6 +107,11 @@ export function CommunityView({ saved }: { saved?: boolean }) {
                   <Switch id="story" checked={isStory} onCheckedChange={setIsStory} className="scale-90" />
                   <Label htmlFor="story" className="text-xs text-muted-foreground cursor-pointer"><BookOpen size={11} className="inline mr-0.5" /> success story</Label>
                 </div>
+                {content.length > 2700 && (
+                  <span className={`text-[11px] tabular-nums ${content.length >= 3000 ? "text-destructive font-medium" : "text-muted-foreground"}`} aria-live="polite">
+                    {content.length >= 3000 ? "Long posts are trimmed to 3,000 characters" : `${content.length} / 3,000`}
+                  </span>
+                )}
                 <Button size="sm" onClick={post} disabled={!content.trim() || posting} className="ml-auto">
                   <Send size={13} className="mr-1" /> {posting ? "Posting…" : "Post"}
                 </Button>
@@ -152,6 +167,11 @@ export function CommunityView({ saved }: { saved?: boolean }) {
                     <button onClick={() => showComments(p)} className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors text-muted-foreground" aria-label="Comments">
                       <MessageSquare size={14} /> {p.commentCount}
                     </button>
+                    {user?.id === p.author.id && p.author.id !== "anon" && (
+                      <button onClick={() => removePost(p)} className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors text-muted-foreground hover:text-destructive" aria-label="Delete your post">
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                     <button onClick={() => bookmark(p)} className={`ml-auto flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md hover:bg-secondary transition-colors ${p.bookmarked ? "text-accent" : "text-muted-foreground"}`} aria-label="Bookmark">
                       <Bookmark size={14} className={p.bookmarked ? "fill-current" : ""} />
                     </button>

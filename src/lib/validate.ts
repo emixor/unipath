@@ -49,6 +49,35 @@ export function boundedTrim(value: unknown, max: number): string {
   return String(value ?? "").trim().slice(0, max);
 }
 
+/**
+ * Parse a user-supplied date field (AUD-01 fix).
+ *
+ * Routes previously called `new Date(b.due)` directly; a garbage string
+ * ("garbage-date") produced an Invalid Date that Prisma rejects, surfacing
+ * as an empty-bodied 500. Returns:
+ *  - Date      → parseable input
+ *  - null      → absent / empty (the field is being cleared)
+ *  - "invalid" → present but not a parseable date — the route must answer 400
+ */
+export function parseDateField(value: unknown): Date | null | "invalid" {
+  if (value === undefined || value === null || value === "") return null;
+  const d = new Date(String(value));
+  return Number.isNaN(d.getTime()) ? "invalid" : d;
+}
+
+/** Convenience for handlers: turn parseDateField's result into data or a 400. */
+export function dateOr400(
+  value: unknown,
+  assign: (d: Date | null) => void,
+): Response | null {
+  const d = parseDateField(value);
+  if (d === "invalid") {
+    return Response.json({ error: "That date could not be read." }, { status: 400 });
+  }
+  assign(d);
+  return null;
+}
+
 /** Escape a value for safe interpolation into the printable HTML export. */
 export function escapeHtml(value: unknown): string {
   return String(value ?? "")
