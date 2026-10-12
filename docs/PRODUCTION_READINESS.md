@@ -96,3 +96,18 @@ The app was deployed to public URLs (production build + a dev-mode mirror) and r
 **Operator takeaways**
 - Deployments *must* either ship a seeded database or allow the boot hook to provision one; `UNIPATH_BOOT_SEED=false` for real-data installs.
 - If logs ever show `REFUSING to auto-seed`, treat it as a data-loss incident, not a bug.
+
+## Round 20 (2026-10-12) — Master audit per QA_AUDIT_PROMPT.md · verdict **CONDITIONAL GO**
+
+**Scope assessed:** production URL A (R19+PATCH-26 build, already serving the fixed deployment the user pushed), mirror B, local dev — via four parallel audit agents (URL-A browser suite, local+mirror persona/adversarial suite, 33-route static security audit, 16-probe security battery) plus main-session remediation and re-verification. Full dossier: `docs/audit-r20/` (12 deliverables: executive assessment, product map, issue register, user simulation, technical audit, competitive analysis, 32-concept innovation backlog, roadmap, test artifacts, implementation summary, remaining risks, 18 next actions).
+
+**What changed this round (PATCH-27):** cold-start blocker fixed (resurrected `middleware.ts` deleted — Next 16 dual-file conflict had taken local+mirror down), relay restored + documented as mandatory service, posts guards + server-side duplicate-submit dedupe, shared date validation (6 routes, 500→400), **session tokens hashed at rest**, fan-out rate limits, 10 FK indexes, delete-own-post UI, post-length counter. 59/59 tests (was 52), tsc 0, lint 0, secret-scan 0.
+
+**Verified on production this round:** PATCH-26 self-provisioning live (demo door first-try), nonce-CSP hydration, public write paths (post/like/DM), subtask persistence, AI honesty (refusal + engine labels), mobile 375px, zero console errors across ~40 pages.
+
+**Conditions for GO:** (1) redeploy URL A to ship PATCH-27; (2) relay treated as mandatory runtime service in every deployment shape; (3) university/scholarship data continues to be presented as non-authoritative open-data with provenance labels. No P0/P1 remains open; all other findings are roadmap-tracked with owners and acceptance criteria.
+
+**Operator takeaways (updated):**
+- The relay (`mini-services/unipath-chat`) is not optional in any deployment shape — compose healthcheck recommended (roadmap I2).
+- After any `prisma generate`, bump `PRISMA_REV` in `src/lib/db.ts` (now 18) or long-running dev servers serve stale clients.
+- `bun run db:push` wipes sessions once on the tokenHash upgrade — users re-login; this is the intended one-time cost of hashed-at-rest sessions.

@@ -153,3 +153,35 @@ Every security fix carries a reproducible probe (commands inline in `SECURITY_FI
 | R19-14 | Fresh-DB provisioning E2E ×2 (idempotent, no dupes) + marker tripwire E2E | PASS |
 | R19-15 | Gates: ESLint clean, tsc strict clean, 52/52 tests | PASS |
 | R19-16 | Sandbox dev wedge incident (92% CPU, took mirror B down; kill+restart recovered) | DOCUMENTED — dev-runtime fragility; production path is standalone/Docker |
+
+## Round 20 — Master audit execution (QA_AUDIT_PROMPT.md)
+
+Environments: production URL A (redeployed R19+PATCH-26 build), mirror B (public HTTPS over local dev), local dev. Four agents: URL-A browser, local+mirror browser, competitive research (web), static security audit. Main-session remediation verification. Date 2026-10-12.
+
+| # | Check | Result |
+|---|---|---|
+| R20-01 | URL A cold load: hydration (`window.next`), 15 nonced scripts, hero + 3 doors, zero console errors | PASS |
+| R20-02 | PATCH-26 on production: Amara demo door first-try 200 (no 404/503), full seeded workspace | PASS — self-provisioning live |
+| R20-03 | P1 persona (production): signup → 4-step onboarding → live grade conversion → cold-start dashboard → typed-DELETE → 401 | PASS |
+| R20-04 | P3 persona: scholarships match % + explained reasons + countdowns | PASS |
+| R20-05 | P7 persona: deadline triage banner; subtask toggle round-trip on production (PATCH-24 regression) | PASS |
+| R20-06 | Public writes: post create+render, like 112→113, DM render, chip "live — connected" | PASS |
+| R20-07 | AI honesty on production: audit 100/100 engine-labeled; essay coach verbatim refusal + provenance | PASS |
+| R20-08 | Mobile 375×812 production: scrollWidth===innerWidth (dashboard, atlas) | PASS |
+| R20-09 | P2 persona (local): Oxford detail cost rail, compare ×4 no overflow, shortlist persists | PASS |
+| R20-10 | P4 persona: India 87% → "≈3.48/4.0 strong band" + 8-system table; @unipath.demo inline rejection | PASS |
+| R20-11 | P6 persona: free-text ambiguous question | **FAIL — no ask tool** (gap → roadmap A1/I3) |
+| R20-12 | P8 persona: GDPR export contents, typed-DELETE, engine labels, wiki honesty labels, /reset | PASS |
+| R20-13 | Adversarial: empty post/AI submit, essay ghostwrite refusal, false-premise deadline | PASS (hedge gap noted R20-18) |
+| R20-14 | Adversarial: 3× rapid post | **FAIL (3 dupes) → FIXED (server dedupe, 1 row verified)** |
+| R20-15 | Adversarial: mid-DM refresh, cross-tab logout 401, back/forward, deep-link 404, keyboard nav | PARTIAL — gaps R20-13/14/15 logged → roadmap I4 |
+| R20-16 | Responsive 375/768/1920 ×3 views (7 checks) + dark Ember legibility | PASS |
+| R20-17 | Mirror B write path over public HTTPS (login + like persist) | PASS |
+| R20-18 | Security battery (20-d): CSRF matrix, 401 ordering, 413, roster role gate, SEC-001 allowlist, no IDOR in 33 routes | PASS — all R13–R19 fixes verified holding |
+| R20-19 | R20 cold-start incident: middleware+proxy conflict (local+mirror down) | **FOUND → FIXED (middleware.ts deleted)** |
+| R20-20 | Relay outage: socket-relay 502 → install deps + restart → handshake + "live — connected" | FOUND → FIXED (ops) |
+| R20-21 | Remediation battery: posts {} 400 ×2, garbage dates 400 ×3 routes, dedupe 1-row, hashed sessions in DB, login/roster/logout 200 | PASS (post-fix) |
+| R20-22 | UI fixes: delete-own-post (confirm gate) + char counter | PASS in browser |
+| R20-23 | Onboarding country Select re-test (20-a flake) | PASS — value registers; finding closed as automation flake |
+| R20-24 | Gates: lint 0 · tsc strict 0 · 59/59 tests · secret-scan 0 | PASS |
+| R20-25 | Console across ~40 pages / 4 environments | PASS — zero errors/warnings everywhere |

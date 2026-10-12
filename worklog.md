@@ -525,3 +525,27 @@ Stage Summary:
 - Bugs: (P1) chat relay 502/unreachable — real-time DMs down locally AND on mirror (graceful chip, no errors); (P2) triple-click composer creates duplicate posts; (P2) DELETE /api/posts {id:null} → 500 (missing requiredId guard — SEC-003 class not applied to posts); (P3) cross-tab/cross-session 401 writes fail silently (no toast); (P3) 3000-char silent server truncation, no client counter; (P3) no free-text AI ask tool for undecided-major persona; (P3) no scholarship links on university detail; (P3) DM draft lost on reload (vault draft-mirror doesn't extend to messages); (P3) SPA views create no history entries (Back exits app); (P3) @unipath.demo signup blocked — demo-email personas can't self-signup (by design, but P4 scripting must use another domain).
 - Persona outcomes: P2 yes; P4 yes minus demo-domain email; P6 NO (cannot ask ambiguous question — gap tool only takes structured inputs); P8 yes (export/delete/labels/reset all real).
 - Evidence: 24 screenshots under docs/audit-evidence/local/ (a1–a5, b1–b2, c1, d1, e1–e4, f1–f7, g1–g3, h1).
+
+---
+Task ID: 20 (main)
+Agent: Z.ai Code (main)
+Task: Execute the master product audit per uploaded QA_AUDIT_PROMPT.md (Phases 1-10, 12 deliverables) across URL A + mirror B + local; fix everything found; produce the audit dossier.
+
+Work Log:
+- Located + read the uploaded mission file (/home/z/my-project/upload/QA_AUDIT_PROMPT.md, 1723 lines): 10 phases, 8 personas, 30+ concepts, 12 deliverables, GO/CONDITIONAL GO/NO-GO verdict.
+- P0 found immediately: R19's commit resurrected src/middleware.ts alongside src/proxy.ts → Next 16 refuses cold start ("Please use ./src/proxy.ts only"); local dev AND mirror B were down (mirror proxies to local). Fixed: deleted middleware.ts (proxy.ts is a verified superset — Sec-Fetch-Site + Origin↔Host + 2MB cap + nonce CSP). Local 200 restored.
+- Baseline: PATCH-26 boot seed self-provisioned the local DB on restart; gates green (lint, tsc, 52/52 tests).
+- Dispatched 4 parallel audit agents (Task IDs 20-a..20-d, all logged below/in worklog): URL-A production browser QA, local+mirror persona/adversarial QA, competitive research (16 searches, verified pricing claims), static security audit (33 routes + 16-probe battery).
+- Key agent findings: PATCH-26 VERIFIED LIVE on production (demo doors first-try 200); zero console errors across ~40 pages/4 environments; no IDOR in any of 33 routes; chat relay down (P1, ops); posts {} DELETE→500 (P2); rapid-submit dupes (P2); garbage-date 500s on 5 routes (AUD-01); sessions raw-at-rest (AUD-02); pact/wellbeing fan-out unrate-limited (AUD-03); missing FK indexes (AUD-05); no delete-own-post UI; silent 3000-char truncation; no free-text ask tool (persona P6 FAILED — clearest product gap); onboarding Select finding disproven as automation flake.
+- Remediated (PATCH-27): middleware deletion committed; relay deps installed + restarted (verified "live — connected" in UI + 0{"sid"} handshake); requiredId on posts PATCH/DELETE; 15s same-content server dedupe (3 rapid POSTs → 1 row, duplicate:true); parseDateField/dateOr400 across 6 sites (all 400s verified); Session.token→tokenHash SHA-256 at rest (login/roster/logout re-probed; column verified); limitOr429 pacts 10/h + wellbeing 20/h; 10 @@index additions + PRISMA_REV 18; delete-own-post button (confirm-gated) + live char counter (2850/3,000 verified).
+- Tests: tests/regression-r20.test.ts (parseDateField contract incl. JS's Feb-30 leniency gotcha, requiredId shapes, hashing determinism). Gates final: 59/59, tsc 0, lint 0.
+- Post-fix live verification: curl battery (all 400 conversions + dedupe + hashed sessions in DB via Prisma introspection) + agent-browser pass (delete button end-to-end 3→2, counter, socket chip, onboarding Select registers Netherlands, __errs [] everywhere).
+- Reseeded local DB pristine (consumed 1 seeded Amara post during delete-button test — restored by reseed; documented).
+- Wrote the 12-mission deliverables → docs/audit-r20/00..11 (executive assessment CONDITIONAL GO, product map, issue register R20-01..20, user simulation 8 personas + adversarial table, technical audit, competitive matrix w/ verified claims, 32-concept backlog, 4-horizon roadmap, test artifacts, implementation summary, remaining risks, 18 next actions).
+- Updated PATCHLOG (PATCH-27), QA_MATRIX (R20-01..25), PRODUCTION_READINESS (R20 verdict section). Commit a8c4fd9.
+
+Stage Summary:
+- Verdict: CONDITIONAL GO. No open P0/P1. Conditions: redeploy URL A for PATCH-27; relay = mandatory service; data stays labeled non-authoritative.
+- URL A currently serves R19+PATCH-26 and passed this audit's browser suite independently; PATCH-27 strictly hardens it (needs one redeploy).
+- Clearest product gap → next build: free-text Ask-the-Counselor (persona P6); then quick closes I4 (401 toast, DM draft mirror, hash routes) and relay healthcheck.
+- Watch items: PRISMA_REV must bump after any prisma generate (now 18); tokenHash upgrade wipes sessions once on deploy; REFUSING-to-seed log line remains the data-loss signal.
