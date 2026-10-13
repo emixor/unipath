@@ -1,0 +1,86 @@
+[
+  {
+    "name": "warm-dashboard",
+    "path": "/api/dashboard",
+    "method": "GET",
+    "concurrency": 1,
+    "count": 113,
+    "errors": 0,
+    "rps": 38,
+    "p50": 22.5,
+    "p95": 59.2,
+    "p99": 77.3
+  },
+  {
+    "name": "read-dashboard",
+    "path": "/api/dashboard",
+    "method": "GET",
+    "concurrency": 5,
+    "count": 597,
+    "errors": 0,
+    "rps": 50,
+    "p50": 90.4,
+    "p95": 132.4,
+    "p99": 432
+  },
+  {
+    "name": "read-posts",
+    "path": "/api/posts?mode=smart",
+    "method": "GET",
+    "concurrency": 5,
+    "count": 1066,
+    "errors": 0,
+    "rps": 89,
+    "p50": 48.8,
+    "p95": 80.3,
+    "p99": 233.8
+  },
+  {
+    "name": "read-unis",
+    "path": "/api/universities?ranked=1",
+    "method": "GET",
+    "concurrency": 10,
+    "count": 1040,
+    "errors": 0,
+    "rps": 87,
+    "p50": 103.3,
+    "p95": 148,
+    "p99": 477.8
+  },
+  {
+    "name": "read-health",
+    "path": "/api/health",
+    "method": "GET",
+    "concurrency": 10,
+    "count": 1497,
+    "errors": 0,
+    "rps": 125,
+    "p50": 73.7,
+    "p95": 109.7,
+    "p99": 441.8
+  },
+  {
+    "name": "read-posts-c20",
+    "path": "/api/posts?mode=smart",
+    "method": "GET",
+    "concurrency": 20,
+    "count": 1048,
+    "errors": 0,
+    "rps": 87,
+    "p50": 202.1,
+    "p95": 659.3,
+    "p99": 811.7
+  },
+  {
+    "name": "write-tasks",
+    "path": "/api/tasks",
+    "method": "POST",
+    "concurrency": 3,
+    "count": 878,
+    "errors": 0,
+    "rps": 110,
+    "p50": 25.8,
+    "p95": 48.8,
+    "p99": 63.2
+  }
+]

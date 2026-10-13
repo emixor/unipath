@@ -1,0 +1,191 @@
+[
+  {
+    "id": "V2-01",
+    "area": "session active",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-02",
+    "area": "messages GET shape has other.id",
+    "expected": "present",
+    "actual": "true",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-03",
+    "area": "send DM (correct recipient)",
+    "expected": "200",
+    "actual": "400 {\"error\":\"Message needs text to send\"}",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-04",
+    "area": "block user",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-05",
+    "area": "DM to blocked user → 403",
+    "expected": "403",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-06",
+    "area": "unblock user",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-07",
+    "area": "create app (universityId)",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-08",
+    "area": "patch app status+fee",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-09",
+    "area": "persisted: status+feeStatus round-trip",
+    "expected": "submitted/paid",
+    "actual": "submitted/paid",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-10",
+    "area": "delete app (body id)",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-11",
+    "area": "app gone after delete",
+    "expected": "absent",
+    "actual": "false",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-12",
+    "area": "5000-char title — unbounded? (DEFECT probe)",
+    "expected": "should be bounded",
+    "actual": "200 len:5000",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-13",
+    "area": "delete task (body id)",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-14",
+    "area": "1-char post accepted? (min-length probe)",
+    "expected": "400 ideal",
+    "actual": "200",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-15",
+    "area": "delete post (body id)",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-16",
+    "area": "create vault doc (name)",
+    "expected": "200",
+    "actual": "200 {\"doc\":{\"id\":\"cmv65fjvp00o5o4fmmf3luab0\",\"name\":\"QA vault doc v2\",\"kind\":\"essay\"",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-17",
+    "area": "vault doc readable back",
+    "expected": "content visible to owner",
+    "actual": "true",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-18",
+    "area": "delete vault doc",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-19",
+    "area": "readiness summaries with score",
+    "expected": "score present",
+    "actual": "200 score:undefined",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-20",
+    "area": "delete shared link (body id)",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-21",
+    "area": "counselor GET roster → 200",
+    "expected": "200",
+    "actual": "200 keys:students,suggestable,insights",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-22",
+    "area": "counselor GET verification → 200",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-23",
+    "area": "roster unauth → 401",
+    "expected": "401",
+    "actual": "401",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-24",
+    "area": "register real account",
+    "expected": "200",
+    "actual": "400 {\"error\":\"Unknown action\"}",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-25",
+    "area": "login real account round-trip",
+    "expected": "200",
+    "actual": "401",
+    "status": "FAIL"
+  },
+  {
+    "id": "V2-26",
+    "area": "wrong password → 401",
+    "expected": "401",
+    "actual": "401",
+    "status": "PASS"
+  },
+  {
+    "id": "V2-27",
+    "area": "report rate limit kicks in (5/h)",
+    "expected": "429 eventually",
+    "actual": "false",
+    "status": "FAIL"
+  }
+]

@@ -87,7 +87,7 @@ export function UniPath() {
       case "counselor": return <CounselorView />;
       case "portfolio": return <PortfolioView />;
       case "community": return <CommunityView />;
-      case "stories": return <CommunityView saved={false} />;
+      case "stories": return <CommunityView saved={false} stories />;
       case "people": return <PeopleView />;
       case "messages": return <MessagesView />;
       case "events": return <EventsView />;

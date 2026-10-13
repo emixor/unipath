@@ -212,3 +212,25 @@ Environments: production URL A (redeployed R19+PATCH-26 build), mirror B (public
 | R21-21 | Dark Ember spot check + console: `window.__errs` [] across ~25 pages / 2 agents | PASS — zero errors |
 | R21-22 | Gates: lint 0 · tsc strict 0 · 76/76 tests (17 new) · seed E2E after single-flight fix | PASS |
 | R21-23 | Hygiene: QA residue cleaned (vault doc, what-if tasks, own review, throwaway account + link, GT fee status restored); announcement + 2 badge notifications left as demo-safe drift | PASS (documented) |
+
+## QA Round — comprehensive verification mission (PATCH-29)
+| ID | Scope / probe | Result |
+|----|---------------|--------|
+| QA-01 | Environment cold start: middleware.ts + proxy.ts coexistence → server up but ALL requests time out (P0, recurring class from PATCH-27) | **FOUND → FIXED** — deleted middleware.ts; home 200, health ok; QA-4 regression test locks exclusivity |
+| QA-02 | Auth surface (10 probes): demo-door login, non-demo-domain refusal 403, password login on demo account 403 w/ honest copy, weak-password 400, logout/re-login, wrong-password 401, real signup+login round-trip | PASS |
+| QA-03 | GET inventory: 28 routes authed 200 + 6 unauth 401 gates + counselor role gates (roster/verification 403 student ↔ 200 counselor) | PASS |
+| QA-04 | Mutations round-trip: application create→patch(feeStatus paid)→GET-persisted→delete→gone; task create→subtasks array/string regression→delete; post create→dedupe→like→report→comment→delete; vault doc create→read→delete; shared link create→public render→revoke→delete | PASS |
+| QA-05 | Negative: malformed JSON 400, 2.5MB payload 413, invalid feeStatus/status/date 400, missing id 400, nonexistent ids 404, bogus uni 404, unknown kind/op 400, short report reason 400, invalid scopes/expiry 400 | PASS |
+| QA-06 | DEFECT-2: 5000-char task title stored raw | **FOUND → FIXED** — ≤200 title / ≤2000 detail, honest 400s, PATCH trims |
+| QA-07 | SEC-F1: write-rate-limit coverage map — 11 routes / 28 mutating handlers unthrottled (878 rows in 8s) | **FOUND → FIXED** — userWriteLimit() on all 28; burst 429s at #61; coverage locked by tests |
+| QA-08 | Security: forged cookie 401, Sec-Fetch-Site cross-site 403 / same-origin 200, IDOR (delete other's post 404, like allowed), share-link forged token oracle-free, tokenHash absent from page, demo-domain gate | PASS |
+| QA-09 | AI abuse: essay-coach ghostwriting+prompt-injection → refusal, no system-prompt leak; 300KB ask → 413 payload cap; unknown action 400 | PASS |
+| QA-10 | XSS: `<script>`/`onerror`/`javascript:` stored raw, never rendered (React escape); no dangerouslySetInnerHTML on user content; CSP nonce present | PASS |
+| QA-11 | Browser E2E: demo door → dashboard → 19 views render; UI post flow (toast + feed appearance); reload persistence (session + data); zero console errors | PASS |
+| QA-12 | Responsive: 375×720 viewport on 6 key views — no horizontal scroll | PASS |
+| QA-13 | Stress (bounded): ~6,200 reqs, 0 5xx; dashboard 50/s @c5, unis 87/s @c10, posts 87/s @c20 (p95 659ms), health 125/s; writes 110/s | PASS (documented conditions) |
+| QA-14 | Failure injection: relay killed → health {chatRelay:false} honest, app serves 200s; dev server restart → DB-backed session survives | PASS |
+| QA-15 | DEFECT-4: Success Stories nav == Community (dead stories filter) | **FOUND → FIXED** — stories prop + ?stories=1 + story-first composer; browser-verified |
+| QA-16 | Accepted-by-design: 1-char feed post (client enforces min), silent 3000 truncate (counter announces), mood clamp 1–5, shared report bucket posts(10/h)+messages(5/h) | Documented |
+| QA-17 | Gates: lint 0 · tsc 0 · 93/93 tests (17 new QA regressions) · health ok | PASS |
+| QA-18 | Hygiene: all QA residue removed; Amara's seeded today check-in restored byte-exact after clamp probe | PASS |

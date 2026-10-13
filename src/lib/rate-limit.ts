@@ -99,3 +99,21 @@ export async function limitOr429(req: NextRequest, scope: string, limit: number,
   const { ok, retryAfter } = await rateLimit(scope, limit, windowMs);
   return ok ? null : tooMany(retryAfter);
 }
+
+/**
+ * Per-user write throttle for owner-scoped mutation endpoints (QA round:
+ * 11 routes shipped with mutating handlers but no limiter — an automated
+ * client could grow the DB without bound, 878 rows in 8 seconds in the
+ * load probe). The blast radius of these writes is the user's own rows,
+ * so a generous ceiling (60/min by default) only engages on scripted
+ * abuse, never on real usage.
+ */
+export async function userWriteLimit(
+  userId: string,
+  route: string,
+  limit = 60,
+  windowMs = 60_000,
+): Promise<Response | null> {
+  const { ok, retryAfter } = await rateLimit(`u:${userId}:w:${route}`, limit, windowMs);
+  return ok ? null : tooMany(retryAfter);
+}

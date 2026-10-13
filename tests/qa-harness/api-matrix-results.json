@@ -1,0 +1,702 @@
+[
+  {
+    "id": "AUTH-01",
+    "area": "auth GET unauth → user:null",
+    "expected": "{user:null} 200",
+    "actual": "200 {\"user\":null}",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-02",
+    "area": "demo login amara",
+    "expected": "200 + user + cookie",
+    "actual": "200 user:true",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-03",
+    "area": "auth GET with cookie returns user",
+    "expected": "200 user",
+    "actual": "200 amara@unipath.demo",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-04",
+    "area": "demo login refuses non-demo domain",
+    "expected": "403",
+    "actual": "403 {\"error\":\"Demo doors are only for UniPath's published demo accounts.\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-05",
+    "area": "real login against demo account (no password) refused",
+    "expected": "401/400",
+    "actual": "403 {\"error\":\"This is a UniPath demo account — use the demo door on the landing page",
+    "status": "FAIL"
+  },
+  {
+    "id": "AUTH-06",
+    "area": "register on demo domain refused or handled",
+    "expected": "400/403 (no password-hash accounts on demo domain)",
+    "actual": "400 {\"error\":\"Unknown action\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-07",
+    "area": "weak password register → 400",
+    "expected": "400",
+    "actual": "400 {\"error\":\"Unknown action\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-08",
+    "area": "logout works",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-09",
+    "area": "after logout user null",
+    "expected": "user:null",
+    "actual": "null",
+    "status": "PASS"
+  },
+  {
+    "id": "AUTH-10",
+    "area": "re-login restores session",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-dashboard",
+    "area": "authed GET /api/dashboard",
+    "expected": "200",
+    "actual": "200 user,stats,urgent,radar",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-applications",
+    "area": "authed GET /api/applications",
+    "expected": "200",
+    "actual": "200 applications",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-tasks",
+    "area": "authed GET /api/tasks",
+    "expected": "200",
+    "actual": "200 tasks",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-universities",
+    "area": "authed GET /api/universities",
+    "expected": "200",
+    "actual": "200 universities,total,countries,regions",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-universities ranked",
+    "area": "authed GET /api/universities?ranked=1",
+    "expected": "200",
+    "actual": "200 universities,total,countries,regions",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-scholarships",
+    "area": "authed GET /api/scholarships",
+    "expected": "200",
+    "actual": "200 scholarships",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-posts feed",
+    "area": "authed GET /api/posts",
+    "expected": "200",
+    "actual": "200 posts,tags",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-posts explore",
+    "area": "authed GET /api/posts?mode=explore",
+    "expected": "200",
+    "actual": "200 posts,tags",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-people",
+    "area": "authed GET /api/people",
+    "expected": "200",
+    "actual": "200 people,countries",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-messages",
+    "area": "authed GET /api/messages",
+    "expected": "200",
+    "actual": "200 conversations",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-events",
+    "area": "authed GET /api/events",
+    "expected": "200",
+    "actual": "200 events",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-offers",
+    "area": "authed GET /api/offers",
+    "expected": "200",
+    "actual": "200 offers,summary,fx,homeCurrency",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-pacts",
+    "area": "authed GET /api/pacts",
+    "expected": "200",
+    "actual": "200 pacts",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-wellbeing",
+    "area": "authed GET /api/wellbeing",
+    "expected": "200",
+    "actual": "200 today,todays,checkIns,totals",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-documents",
+    "area": "authed GET /api/documents",
+    "expected": "200",
+    "actual": "200 docs",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-recommenders",
+    "area": "authed GET /api/recommenders",
+    "expected": "200",
+    "actual": "200 recommenders",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-roadmap",
+    "area": "authed GET /api/roadmap",
+    "expected": "200",
+    "actual": "200 roadmap",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-readiness",
+    "area": "authed GET /api/readiness",
+    "expected": "200",
+    "actual": "200 summaries",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-notifications",
+    "area": "authed GET /api/notifications",
+    "expected": "200",
+    "actual": "200 notifications,unread",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-portfolio",
+    "area": "authed GET /api/portfolio",
+    "expected": "200",
+    "actual": "200 entries",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-roommates",
+    "area": "authed GET /api/roommates",
+    "expected": "200",
+    "actual": "200 mine,profiles,sameUniversity",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-roster",
+    "area": "authed GET /api/roster",
+    "expected": "200",
+    "actual": "403 error",
+    "status": "FAIL"
+  },
+  {
+    "id": "GET-mentorships",
+    "area": "authed GET /api/mentorships",
+    "expected": "200",
+    "actual": "200 mentorships",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-shared-links",
+    "area": "authed GET /api/shared-links",
+    "expected": "200",
+    "actual": "200 links",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-next-action",
+    "area": "authed GET /api/next-action",
+    "expected": "200",
+    "actual": "200 action,alternates",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-verification",
+    "area": "authed GET /api/verification",
+    "expected": "200",
+    "actual": "403 error",
+    "status": "FAIL"
+  },
+  {
+    "id": "GET-export",
+    "area": "authed GET /api/export",
+    "expected": "200",
+    "actual": "200 exportedAt,format,profile,applications",
+    "status": "PASS"
+  },
+  {
+    "id": "GET-doc-reviews",
+    "area": "authed GET /api/doc-reviews",
+    "expected": "200",
+    "actual": "200 rounds,counselor",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apiapplications",
+    "area": "unauth GET /api/applications → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apitasks",
+    "area": "unauth GET /api/tasks → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apidocuments",
+    "area": "unauth GET /api/documents → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apiexport",
+    "area": "unauth GET /api/export → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apiroster",
+    "area": "unauth GET /api/roster → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "UNAUTH-apisharedlinks",
+    "area": "unauth GET /api/shared-links → 401",
+    "expected": "401",
+    "actual": "401 {\"error\":\"Not signed in\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-01",
+    "area": "create application w/ bogus uni slug",
+    "expected": "200 or 400 (decide by contract)",
+    "actual": "400 {\"error\":\"University and program are required\"}",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-02",
+    "area": "create application real uni",
+    "expected": "200",
+    "actual": "400 {\"error\":\"University and program are required\"}",
+    "status": "FAIL"
+  },
+  {
+    "id": "APP-03",
+    "area": "patch status+feeStatus",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "APP-04",
+    "area": "patch invalid feeStatus → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-05",
+    "area": "patch nonexistent app → 404",
+    "expected": "404",
+    "actual": "404",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-06",
+    "area": "patch missing id → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-07",
+    "area": "patch invalid status → 400 (no junk in DB)",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-08",
+    "area": "patch garbage deadline → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "APP-09",
+    "area": "delete created app",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "TASK-01",
+    "area": "create task",
+    "expected": "200",
+    "actual": "200 {\"task\":{\"id\":\"cmv65ybtv0045o4mhrkrwyv3n\",\"userId\":\"cmv656nrk0037o4fm9jab0xj2\",\"",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-02",
+    "area": "create empty-title task → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-03",
+    "area": "create 5000-char title → 400/bounded",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-04",
+    "area": "patch subtasks as string (R16 regression)",
+    "expected": "200 (serialized) or 400",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-05",
+    "area": "GET tasks: subtasks always array",
+    "expected": "array",
+    "actual": "true",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-06",
+    "area": "patch subtasks as array",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "TASK-07",
+    "area": "delete task",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "POST-01",
+    "area": "create feed post",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-02",
+    "area": "15s same-content dedupe",
+    "expected": "200 {duplicate:true}",
+    "actual": "200 dup:true",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-03",
+    "area": "too-short content → 400",
+    "expected": "400",
+    "actual": "200",
+    "status": "FAIL"
+  },
+  {
+    "id": "POST-04",
+    "area": "over-long content → 400",
+    "expected": "400",
+    "actual": "200",
+    "status": "FAIL"
+  },
+  {
+    "id": "POST-05",
+    "area": "unknown kind → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-06",
+    "area": "review without universityId → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-07",
+    "area": "review bogus university → 404",
+    "expected": "404",
+    "actual": "404",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-08",
+    "area": "like post",
+    "expected": "200",
+    "actual": "200 {\"liked\":true}",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-09",
+    "area": "report short reason → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-10",
+    "area": "unknown op → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-11",
+    "area": "report valid → {reported:true}",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-12",
+    "area": "comment on post",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-13",
+    "area": "list comments",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "POST-14",
+    "area": "comments without postId → 400",
+    "expected": "400",
+    "actual": "200",
+    "status": "FAIL"
+  },
+  {
+    "id": "POST-15",
+    "area": "delete own post",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "MSG-01",
+    "area": "send DM to existing conv",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "MSG-02",
+    "area": "DM missing recipient → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "MSG-03",
+    "area": "DM to nonexistent user → 404",
+    "expected": "404",
+    "actual": "404",
+    "status": "PASS"
+  },
+  {
+    "id": "DOC-01",
+    "area": "create vault doc",
+    "expected": "200",
+    "actual": "400 {\"error\":\"Document needs a name\"}",
+    "status": "FAIL"
+  },
+  {
+    "id": "DOC-02",
+    "area": "list vault docs",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "WB-01",
+    "area": "wellbeing check-in",
+    "expected": "200",
+    "actual": "200 {\"today\":\"2026-10-13\",\"entry\":{\"day\":\"2026-10-13\",\"mood\":3,\"energy\":3,\"load\":3,\"",
+    "status": "PASS"
+  },
+  {
+    "id": "WB-02",
+    "area": "mood out of range → 400",
+    "expected": "400",
+    "actual": "200",
+    "status": "FAIL"
+  },
+  {
+    "id": "LINK-01",
+    "area": "create shared link",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-02",
+    "area": "invalid scope → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-03",
+    "area": "invalid expiry → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-04",
+    "area": "public share page renders",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-05",
+    "area": "public page never contains tokenHash",
+    "expected": "absent",
+    "actual": "false",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-06",
+    "area": "forged token → honest invalid page",
+    "expected": "200 invalid card or 404",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-07",
+    "area": "revoke link",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "LINK-08",
+    "area": "delete link",
+    "expected": "200",
+    "actual": "400",
+    "status": "FAIL"
+  },
+  {
+    "id": "AI-01",
+    "area": "ai brainstorm action",
+    "expected": "200",
+    "actual": "200 {\"angles\":[{\"angle\":\"Robotics as a bridge between human creativity and technical",
+    "status": "PASS"
+  },
+  {
+    "id": "AI-02",
+    "area": "ai unknown action → 400",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "DATA-01",
+    "area": "readiness shape has score",
+    "expected": "score present",
+    "actual": "200 score:missing",
+    "status": "FAIL"
+  },
+  {
+    "id": "DATA-02",
+    "area": "next-action returns action",
+    "expected": "action present",
+    "actual": "200 kind:deadline",
+    "status": "PASS"
+  },
+  {
+    "id": "DATA-03",
+    "area": "export returns data",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "NEG-01",
+    "area": "malformed JSON → 400 (not 500)",
+    "expected": "400",
+    "actual": "400",
+    "status": "PASS"
+  },
+  {
+    "id": "NEG-02",
+    "area": "2.5MB payload → 413/400",
+    "expected": "413 or 400",
+    "actual": "413",
+    "status": "PASS"
+  },
+  {
+    "id": "SEC-01",
+    "area": "Sec-Fetch-Site: cross-site POST → 403",
+    "expected": "403",
+    "actual": "403",
+    "status": "PASS"
+  },
+  {
+    "id": "SEC-02",
+    "area": "Sec-Fetch-Site: same-origin POST → 200",
+    "expected": "200",
+    "actual": "200",
+    "status": "PASS"
+  },
+  {
+    "id": "SEC-03",
+    "area": "forged session cookie → 401",
+    "expected": "401",
+    "actual": "401",
+    "status": "PASS"
+  }
+]

@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Rss, Heart, MessageSquare, Bookmark, Send, EyeOff, BookOpen, X, AtSign, Clock, Trash2 } from "lucide-react";
 import type { FeedPost } from "@/lib/types";
 
-export function CommunityView({ saved }: { saved?: boolean }) {
+export function CommunityView({ saved, stories }: { saved?: boolean; stories?: boolean }) {
   const { user, feedMode, setFeedMode, toast } = useApp();
   const [posts, setPosts] = useState<FeedPost[] | null>(null);
   const [tags, setTags] = useState<string[]>([]);
@@ -30,17 +30,19 @@ export function CommunityView({ saved }: { saved?: boolean }) {
     const sp = new URLSearchParams({ mode: feedMode });
     if (activeTag) sp.set("tag", activeTag);
     if (saved) sp.set("saved", "1");
+    if (stories) sp.set("stories", "1");
     api<{ posts: FeedPost[]; tags: string[] }>(`/api/posts?${sp}`).then((r) => { setPosts(r.posts); setTags(r.tags); });
   };
-  useEffect(load, [feedMode, activeTag, saved]);
+  useEffect(load, [feedMode, activeTag, saved, stories]);
 
   const post = async () => {
     if (!content.trim()) return;
+    const asStory = isStory || !!stories; // the Success Stories view IS the story composer
     setPosting(true);
     try {
-      await api("/api/posts", { method: "POST", body: { content, anonymous: anon, isStory, outcome: isStory ? storyOutcome : undefined, tags: [] } });
+      await api("/api/posts", { method: "POST", body: { content, anonymous: anon, isStory: asStory, outcome: asStory ? storyOutcome : undefined, tags: [] } });
       setContent(""); setStoryOutcome({ university: "", program: "", award: "", profile: "", reflections: "" });
-      load(); toast({ title: isStory ? "Story shared — you're a lighthouse" : "Posted", variant: "success" });
+      load(); toast({ title: asStory ? "Story shared — you're a lighthouse" : "Posted", variant: "success" });
     } catch (e: any) { toast({ title: e.message, variant: "error" }); }
     finally { setPosting(false); }
   };
@@ -78,8 +80,8 @@ export function CommunityView({ saved }: { saved?: boolean }) {
 
   return (
     <div className="py-8 animate-fadein">
-      <PageBanner kicker="People" title={saved ? "Bookmarked posts" : "Community"}
-        lede={saved ? "Posts you've saved for later." : "Chronological by default or engagement-ranked — your choice, no tracking behind the toggle. Post anonymously when the process feels too personal."} />
+      <PageBanner kicker="People" title={saved ? "Bookmarked posts" : stories ? "Success Stories" : "Community"}
+        lede={saved ? "Posts you've saved for later." : stories ? "Real outcomes from students a few steps ahead — university, program, and what actually made the difference. Share yours and become a lighthouse." : "Chronological by default or engagement-ranked — your choice, no tracking behind the toggle. Post anonymously when the process feels too personal."} />
 
       <div className="grid lg:grid-cols-[1fr_260px] gap-8">
         <div className="min-w-0 space-y-5 max-w-2xl">
@@ -87,9 +89,9 @@ export function CommunityView({ saved }: { saved?: boolean }) {
           {!saved && (
             <div className="rounded-xl border hairline bg-card p-4">
               <Textarea value={content} onChange={(e) => setContent(e.target.value)} rows={3}
-                placeholder="Share a win, a question, or the thing you wish someone had told you…"
+                placeholder={stories ? "Tell the story of your outcome — the odds you beat, and how…" : "Share a win, a question, or the thing you wish someone had told you…"}
                 className="border-0 p-0 focus-visible:ring-0 resize-none text-[14px] leading-relaxed" />
-              {isStory && (
+              {(isStory || stories) && (
                 <div className="grid sm:grid-cols-2 gap-2.5 mt-3 animate-fadein">
                   <Input value={storyOutcome.university} onChange={(e) => setStoryOutcome({ ...storyOutcome, university: e.target.value })} placeholder="University" className="h-8 text-xs" />
                   <Input value={storyOutcome.program} onChange={(e) => setStoryOutcome({ ...storyOutcome, program: e.target.value })} placeholder="Program" className="h-8 text-xs" />
@@ -103,10 +105,12 @@ export function CommunityView({ saved }: { saved?: boolean }) {
                   <Switch id="anon" checked={anon} onCheckedChange={setAnon} className="scale-90" />
                   <Label htmlFor="anon" className="text-xs text-muted-foreground cursor-pointer"><EyeOff size={11} className="inline mr-0.5" /> anonymous</Label>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Switch id="story" checked={isStory} onCheckedChange={setIsStory} className="scale-90" />
-                  <Label htmlFor="story" className="text-xs text-muted-foreground cursor-pointer"><BookOpen size={11} className="inline mr-0.5" /> success story</Label>
-                </div>
+                {!stories && (
+                  <div className="flex items-center gap-1.5">
+                    <Switch id="story" checked={isStory} onCheckedChange={setIsStory} className="scale-90" />
+                    <Label htmlFor="story" className="text-xs text-muted-foreground cursor-pointer"><BookOpen size={11} className="inline mr-0.5" /> success story</Label>
+                  </div>
+                )}
                 {content.length > 2700 && (
                   <span className={`text-[11px] tabular-nums ${content.length >= 3000 ? "text-destructive font-medium" : "text-muted-foreground"}`} aria-live="polite">
                     {content.length >= 3000 ? "Long posts are trimmed to 3,000 characters" : `${content.length} / 3,000`}

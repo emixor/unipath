@@ -4,6 +4,7 @@ import { currentUserFromRequest } from "@/lib/session";
 import { parse, notify } from "@/lib/server-utils";
 import { planTemplate, nextQuarterKeys } from "@/lib/plan-templates";
 import { readBody } from "@/lib/validate";
+import { userWriteLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -107,6 +108,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await userWriteLimit(user.id, "roadmap-proposals", 30);
+  if (limited) return limited;
   if (!isCounselor(user.role)) return Response.json({ error: "Only counselor accounts can propose plans" }, { status: 403 });
   const _body = await readBody(req, 64000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
@@ -178,6 +181,8 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await userWriteLimit(user.id, "roadmap-proposals", 30);
+  if (limited) return limited;
   const _body = await readBody(req, 64000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
@@ -239,6 +244,8 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await userWriteLimit(user.id, "roadmap-proposals", 30);
+  if (limited) return limited;
   const _body = await readBody(req, 64000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;

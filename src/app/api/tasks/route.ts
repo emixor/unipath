@@ -4,8 +4,27 @@ import { currentUserFromRequest } from "@/lib/session";
 import { awardBadge } from "@/lib/server-utils";
 import { readBody, requiredId, dateOr400 } from "@/lib/validate";
 import { parseSubtasks, stringifySubtasks } from "@/lib/task-serialize";
+import { userWriteLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
+
+// QA round: task titles are short labels by nature — an unbounded title
+// (5000+ chars stored raw in the load probe) is a data-hygiene defect, not
+// a feature. Detail gets a generous essay-sized ceiling.
+const MAX_TITLE = 200;
+const MAX_DETAIL = 2000;
+
+function fieldBounds(b: { title?: unknown; detail?: unknown }): Response | null {
+  if (b.title !== undefined) {
+    const t = String(b.title);
+    if (t.trim().length > MAX_TITLE) return Response.json({ error: `Task title is limited to ${MAX_TITLE} characters.` }, { status: 400 });
+  }
+  if (b.detail !== undefined) {
+    const d = String(b.detail);
+    if (d.length > MAX_DETAIL) return Response.json({ error: `Task detail is limited to ${MAX_DETAIL} characters.` }, { status: 400 });
+  }
+  return null;
+}
 
 async function me(req: NextRequest) {
   return currentUserFromRequest(req);
@@ -21,10 +40,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await userWriteLimit(user.id, "tasks", 60);
+  if (limited) return limited;
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
   if (!b.title?.trim()) return Response.json({ error: "Task needs a title" }, { status: 400 });
+  const bounded = fieldBounds(b);
+  if (bounded) return bounded;
   let due: Date | null = null;
   const bad = dateOr400(b.due, (d) => { due = d; });
   if (bad) return bad;
@@ -50,8 +73,10 @@ export async function PATCH(req: NextRequest) {
   if (!id) return Response.json({ error: "Missing task id" }, { status: 400 });
   const existing = await db.task.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) return Response.json({ error: "Not found" }, { status: 404 });
+  const bounded = fieldBounds(b);
+  if (bounded) return bounded;
   const data: any = {};
-  if (b.title !== undefined) data.title = b.title;
+  if (b.title !== undefined) data.title = String(b.title).trim();
   if (b.detail !== undefined) data.detail = b.detail;
   if (b.done !== undefined) data.done = !!b.done;
   if (b.subtasks !== undefined) data.subtasks = stringifySubtasks(b.subtasks);
@@ -75,6 +100,8 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const user = await me(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
+  const limited = await userWriteLimit(user.id, "tasks", 60);
+  if (limited) return limited;
   const _body = await readBody(req, 16000);
   if (!_body.ok) return Response.json({ error: _body.error }, { status: _body.status });
   const b = _body.data as any;
