@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import {
   Compass, LayoutDashboard, Globe2, Scale, Star, Landmark, KanbanSquare, FileLock2,
   Route, Sparkles, Briefcase, Users, Rss, MessageCircle, CalendarDays, BookOpen,
-  CalendarClock, Megaphone,
+  CalendarClock, Megaphone, Database,
   Calculator, Settings2, Bell, Search, Flame, Moon, Sun, Menu, LogOut, UserRound, X, Handshake, HeartPulse,
   Heart, MessageSquare, UserPlus, Mail, Hourglass, Award, Sparkle, ClipboardList, Flag, UserCheck, PenLine,
 } from "lucide-react";
@@ -55,7 +55,10 @@ const NAV: { section: string; items: { view: string; label: string; icon: any }[
 function navFor(role?: string) {
   if (role === "counselor" || role === "admin") {
     return [
-      { section: "Desk", items: [{ view: "roster", label: "Counselor Desk", icon: ClipboardList }] },
+      { section: "Desk", items: [
+        { view: "roster", label: "Counselor Desk", icon: ClipboardList },
+        { view: "datahub", label: "Data Hub", icon: Database },
+      ] },
       ...NAV,
     ];
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@/lib/store";
 import { api, fmtMoney, fmtCompact } from "@/lib/api";
 import { PageBanner, EmptyState, SkeletonList, Stat } from "@/components/ui-extra";
@@ -8,10 +8,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+import { BadgeCheck } from "lucide-react";
 import { Search, MapPin, Scale, Star, Globe2, Languages, GraduationCap, Filter } from "lucide-react";
 import type { University } from "@/lib/types";
 
-type Resp = { universities: University[]; total: number; countries: string[]; regions: string[]; languages: string[] };
+/** List rows carry the R23 pipeline columns (serializeUniversity spreads the
+ *  raw db row). Local extension only — src/lib/types.ts is not this task's. */
+type AtlasUni = University & { pipelineState?: string; completenessScore?: number };
+
+type Resp = { universities: AtlasUni[]; total: number; countries: string[]; regions: string[]; languages: string[]; offset: number; limit: number };
+
+/** Page size for the Atlas grid — matches the API's historic default of 120,
+ *  so existing behavior is preserved until total exceeds it. */
+const PAGE_SIZE = 120;
 
 export function AtlasView() {
   const { go, compareIds, toggleCompare, shortlistIds, setShortlist, toast } = useApp();
@@ -27,11 +36,21 @@ export function AtlasView() {
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [showFilters, setShowFilters] = useState(false);
+  const [offset, setOffset] = useState(0);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 250); return () => clearTimeout(t); }, [q]);
 
+  // R23 paging: filters form a query key; a changed key restarts from page 0
+  // (a stale offset would show a half-empty page after the result set shrank).
+  const queryKey = [debounced, country, field, language, region, tuitionMax, wantScholarship, sort].join("\u0000");
+  const lastQueryRef = useRef<string | null>(null);
+
   const load = () => {
     queueMicrotask(() => setLoading(true));
+    const isNewQuery = lastQueryRef.current !== queryKey;
+    lastQueryRef.current = queryKey;
+    const effOffset = isNewQuery ? 0 : offset;
+    if (isNewQuery && offset !== 0) queueMicrotask(() => setOffset(0));
     const sp = new URLSearchParams();
     if (debounced) sp.set("q", debounced);
     if (country) sp.set("country", country);
@@ -41,11 +60,14 @@ export function AtlasView() {
     if (tuitionMax) sp.set("tuitionMax", String(tuitionMax));
     if (wantScholarship) sp.set("scholarship", "1");
     sp.set("sort", sort);
+    // R23 paging contract: limit/offset (defaults preserve the old 120 rows).
+    sp.set("limit", String(PAGE_SIZE));
+    sp.set("offset", String(effOffset));
     api<Resp>(`/api/universities?${sp}`).then((r) => { setData(r); if (r.universities.length === 0 && shortlistIds.length === 0) { /* noop */ } }).finally(() => setLoading(false));
   };
-  useEffect(load, [debounced, country, field, language, region, tuitionMax, wantScholarship, sort]);
+  useEffect(load, [queryKey, offset]);
 
-  const addShortlist = async (u: University) => {
+  const addShortlist = async (u: AtlasUni) => {
     try {
       const app = await api("/api/applications", { method: "POST", body: { universityId: u.id, program: u.fields[0] ?? "Undecided program", status: "shortlisted", priority: 9 } });
       setShortlist([...shortlistIds, u.id]);
@@ -64,7 +86,7 @@ export function AtlasView() {
   return (
     <div className="py-8 animate-fadein">
       <PageBanner kicker="The Atlas" title="Every university, honestly priced"
-        lede="68 seeded institutions from open data (Wikidata · univ.cc · College Scorecard · HESA) with tuition, living costs, deadlines and visa notes. Search in plain language — 'affordable CS in Europe taught in English' works." />
+        lede="Open-data institutions (Wikidata · univ.cc · College Scorecard · HESA) with tuition, living costs, deadlines and visa notes — now also continuously discovered by the evidence pipeline. Search in plain language: 'affordable CS in Europe taught in English' works." />
 
       {/* ——— Search bar ——— */}
       <div className="relative z-20 -mt-1 mb-6">
@@ -127,12 +149,15 @@ export function AtlasView() {
         )}
       </div>
 
-      <div className="flex items-baseline justify-between mb-4">
+      <div className="flex items-baseline justify-between gap-3 mb-1">
         <p className="text-sm text-muted-foreground">{loading ? "Searching…" : `${data?.total ?? 0} institutions match`}</p>
         {compareIds.length > 0 && (
           <Button size="sm" variant="outline" onClick={() => go("compare")}><Scale size={14} className="mr-1.5" /> Compare {compareIds.length}/4</Button>
         )}
       </div>
+      <p className="text-[11.5px] text-muted-foreground leading-relaxed mb-4 max-w-3xl">
+        About this dataset: universities are continuously discovered from open registries (Wikidata CC0, ROR CC-BY 4.0) and official sources. Every fact on a detail page carries its own evidence link.
+      </p>
 
       {loading && !data ? <SkeletonList rows={6} /> :
         data?.universities.length === 0 ? (
@@ -173,6 +198,19 @@ export function AtlasView() {
                       {u.languages.some((l) => /english/i.test(l)) && (
                         <span className="text-[10.5px] text-primary border border-primary/30 px-1.5 py-0.5 rounded inline-flex items-center gap-1"><Languages size={9} /> English OK</span>
                       )}
+                      {/* Verification badges (R23) — subtle: machine-verified gets
+                          a teal check, provisional a muted dot, unprocessed
+                          seed-era records stay clean. */}
+                      {u.pipelineState === "machine-verified" && (
+                        <span className="text-[10.5px] text-primary border border-primary/30 px-1.5 py-0.5 rounded inline-flex items-center gap-1" title="Machine-verified from Tier-1/2 sources — see the detail page for field-level evidence" aria-label="Machine-verified from Tier-1/2 sources">
+                          <BadgeCheck size={9} aria-hidden="true" /> machine-verified
+                        </span>
+                      )}
+                      {u.pipelineState === "provisional" && (
+                        <span className="text-[10.5px] text-muted-foreground border border-dashed border-muted-foreground/40 px-1.5 py-0.5 rounded inline-flex items-center gap-1" title="Provisional — machine findings awaiting corroboration" aria-label="Provisional — machine findings awaiting corroboration">
+                          <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60" aria-hidden="true" /> Provisional
+                        </span>
+                      )}
                       {(u.scholarshipCount ?? 0) > 0 && (
                         <span className="text-[10.5px] text-accent border border-accent/40 px-1.5 py-0.5 rounded">★ scholarships</span>
                       )}
@@ -193,6 +231,26 @@ export function AtlasView() {
             ))}
           </div>
         )}
+
+      {/* ——— Pagination (R23): page, don't append — keeps the DOM bounded ——— */}
+      {(() => {
+        const total = data?.total ?? 0;
+        const shown = data?.universities.length ?? 0;
+        if (!data || (total <= shown && offset === 0)) return null;
+        return (
+          <nav className="mt-6 flex flex-wrap items-center justify-between gap-3" aria-label="Atlas pagination">
+            <Button variant="outline" className="h-11 px-5" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} aria-label="Previous page of universities">
+              ← Previous
+            </Button>
+            <p className="text-[12.5px] text-muted-foreground" aria-live="polite">
+              Showing {total === 0 ? 0 : offset + 1}–{offset + shown} of {total} institutions
+            </p>
+            <Button variant="outline" className="h-11 px-5" disabled={offset + shown >= total || loading} onClick={() => setOffset(offset + PAGE_SIZE)} aria-label="Next page of universities">
+              Next →
+            </Button>
+          </nav>
+        );
+      })()}
     </div>
   );
 }

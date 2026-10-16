@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PipelineProvenancePanel, type PipelineBlock } from "@/components/views/pipeline-provenance";
 import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag, Heart, MessageSquare, Send, EyeOff, Trash2 } from "lucide-react";
 import type { University, Scholarship, FeedPost } from "@/lib/types";
 
@@ -513,15 +515,22 @@ export function UniversityDetail({ id }: { id: string }) {
   const { go, compareIds, toggleCompare, toast } = useApp();
   const [uni, setUni] = useState<UniWithFee | null>(null);
   const [scholarships, setScholarships] = useState<Scholarship[]>([]);
+  const [pipeline, setPipeline] = useState<PipelineBlock | null>(null);
+  const [loadErr, setLoadErr] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const release = queueMicrotask(() => setLoading(true));
-    api<{ university: UniWithFee; scholarships: Scholarship[] }>(`/api/universities?id=${id}`)
-      .then((r) => { setUni(r.university); setScholarships(r.scholarships); })
+    setLoadErr(false);
+    // R23: the response now also carries the pipeline provenance block —
+    // additive; every pre-pipeline field is untouched.
+    api<{ university: UniWithFee; scholarships: Scholarship[]; pipeline: PipelineBlock }>(`/api/universities?id=${id}`)
+      .then((r) => { setUni(r.university); setScholarships(r.scholarships); setPipeline(r.pipeline ?? null); })
+      .catch(() => setLoadErr(true))
       .finally(() => setLoading(false));
   }, [id]);
 
+  if (loadErr && !uni) return <div className="py-16"><EmptyState icon={CircleAlert} title="Couldn't load this profile" body="The server didn't answer. Reload the page to try again — nothing is shown half-loaded." /></div>;
   if (loading || !uni) return <div className="py-16"><div className="h-48 rounded-xl bg-secondary/50 animate-pulse-soft mb-4" /><div className="h-6 w-2/3 bg-secondary/50 rounded animate-pulse-soft" /></div>;
 
   const verifiedAt = uni.verifiedAt ? new Date(uni.verifiedAt) : null;
@@ -652,9 +661,11 @@ export function UniversityDetail({ id }: { id: string }) {
           <div className="rounded-2xl border hairline bg-card p-5 card-shadow">
             <h2 className="font-display text-lg font-semibold mb-4">Financial reality check</h2>
             <div className="space-y-3">
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Tuition (international)</span><strong>{fmtMoney(uni.tuitionIntl)}</strong></div>
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Living costs (est.)</span><strong>{fmtMoney(uni.livingCost)}</strong></div>
-              <div className="flex justify-between text-sm border-t hairline pt-3"><span className="text-muted-foreground font-medium">Total / year</span><strong className="text-accent">{fmtMoney(totalCost)}</strong></div>
+              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Tuition (international)</span><strong>{uni.tuitionIntl > 0 ? fmtMoney(uni.tuitionIntl) : "Not published"}</strong></div>
+              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Living costs (est.)</span><strong>{uni.livingCost > 0 ? fmtMoney(uni.livingCost) : "Not published"}</strong></div>
+              {uni.tuitionIntl > 0 && (
+                <div className="flex justify-between text-sm border-t hairline pt-3"><span className="text-muted-foreground font-medium">Total / year</span><strong className="text-accent">{fmtMoney(totalCost)}</strong></div>
+              )}
               {uni.tuitionLocal !== uni.tuitionIntl && (
                 <div className="flex justify-between text-xs text-muted-foreground"><span>Domestic students pay</span><span>{fmtMoney(localTotal)} total</span></div>
               )}
@@ -699,7 +710,10 @@ export function UniversityDetail({ id }: { id: string }) {
                 {scholarships.map((s) => (
                   <div key={s.id} className="border hairline rounded-lg p-3 hover:bg-secondary/40 transition-colors cursor-pointer" onClick={() => go("scholarships")}>
                     <div className="text-sm font-medium leading-snug">{s.name}</div>
-                    <div className="text-xs text-muted-foreground mt-1">{fmtMoney(s.amount)}{s.recurring ? " / yr" : ""} · deadline {fmtDate(s.deadline)}</div>
+                    <div className="text-xs text-muted-foreground mt-1">
+                      {/* Amount honesty: 0 means "not stated", never "$0". */}
+                      {s.amount > 0 ? <>{fmtMoney(s.amount)}{s.recurring ? " / yr" : ""}</> : "Amount not stated"} · deadline {fmtDate(s.deadline)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -707,6 +721,20 @@ export function UniversityDetail({ id }: { id: string }) {
           )}
         </aside>
       </div>
+
+      {/* ——— Machine provenance (R23): conflicting-evidence notice + full evidence panel ——— */}
+      {pipeline?.state === "needs_review" && (
+        <Alert className="mt-10 border-accent/45 bg-accent/8">
+          <AlertTriangle className="text-accent" />
+          <AlertTitle className="font-display text-[15px]">Conflicting evidence under review</AlertTitle>
+          <AlertDescription className="text-[13px] leading-relaxed">
+            Some facts have conflicting evidence between sources. The conflicting claims are preserved below — we don't silently pick one.
+          </AlertDescription>
+        </Alert>
+      )}
+      <section className="mt-10" aria-label="Sources and verification">
+        <PipelineProvenancePanel pipeline={pipeline} entityType="university" />
+      </section>
 
       {/* ——— Reviews & Q&A: honest student signals for this university ——— */}
       <ReviewsQA uni={uni} />

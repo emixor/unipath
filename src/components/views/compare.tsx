@@ -58,10 +58,10 @@ export function CompareView() {
     { label: "Country / city", get: (u) => `${u.country} · ${u.city}` },
     { label: "Ranking", get: (u) => (u.ranking ? `#${u.ranking}` : "—") },
     { label: "Acceptance", get: (u) => (u.acceptanceRate ? `${u.acceptanceRate}%` : "not public") },
-    { label: "Intl tuition / yr", get: (u) => fmtMoney(u.tuitionIntl) },
-    { label: "Local tuition / yr", get: (u) => fmtMoney(u.tuitionLocal) },
-    { label: "Living / yr", get: (u) => fmtMoney(u.livingCost) },
-    { label: "Total cost / yr", get: (u) => <strong className="text-accent">{fmtMoney(u.tuitionIntl + u.livingCost)}</strong> },
+    { label: "Intl tuition / yr", get: (u) => (u.tuitionIntl > 0 ? fmtMoney(u.tuitionIntl) : "Not published") },
+    { label: "Local tuition / yr", get: (u) => (u.tuitionLocal > 0 ? fmtMoney(u.tuitionLocal) : "Not published") },
+    { label: "Living / yr", get: (u) => (u.livingCost > 0 ? fmtMoney(u.livingCost) : "—") },
+    { label: "Total cost / yr", get: (u) => (u.tuitionIntl > 0 ? <strong className="text-accent">{fmtMoney(u.tuitionIntl + u.livingCost)}</strong> : <span className="text-muted-foreground">Tuition not published</span>) },
     { label: "Languages", get: (u) => u.languages.join(", ") },
     { label: "Cohort GPA", get: (u) => (u.avgGpa ? u.avgGpa.toFixed(2) : "—") },
     { label: "Cohort SAT", get: (u) => (u.avgSat ? String(u.avgSat) : "—") },
@@ -106,6 +106,10 @@ export function CompareView() {
               </tbody>
             </table>
           </div>
+
+          <p className="mt-4 text-[11.5px] text-muted-foreground leading-relaxed">
+            Compare figures are drawn from each university's cited sources — see detail pages for field-level evidence.
+          </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={() => go("atlas")}><Plus size={14} className="mr-1.5" /> Add more from Atlas</Button>

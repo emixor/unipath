@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client'
 
 // Bump after `prisma generate` when dev hot-reload keeps serving a stale client
 // from the global cache (new models would be missing at runtime).
-const PRISMA_REV = 20
+const PRISMA_REV = 21
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient

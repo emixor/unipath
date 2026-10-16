@@ -10,6 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PipelineProvenancePanel, deadlineKindCopy, type PipelineBlock } from "@/components/views/pipeline-provenance";
 import { buildIcs, downloadIcs } from "@/lib/ics";
 import { toUS4 } from "@/lib/grades";
 import { Landmark, ExternalLink, Search, PenLine, CalendarPlus, Scale, X, CheckCircle2, Info, AlertTriangle } from "lucide-react";
@@ -26,6 +28,72 @@ import type { Scholarship } from "@/lib/types";
  */
 
 const MAX_COMPARE = 3;
+
+/** List rows carry the R23 pipeline columns (the route spreads the raw row).
+ *  Local extension only — src/lib/types.ts is not this task's file. */
+type PipelineScholarship = Scholarship & { deadlineKind?: string; cycle?: string };
+
+/** Detail record from GET /api/scholarships?id= — the raw db row plus pipeline
+ *  fields. NOTE: in this shape the array fields (levels, fields,
+ *  countryEligibility) arrive as JSON strings, so the detail view only
+ *  renders scalar fields from it. */
+type ScholarshipDetail = Scholarship & {
+  deadlineKind?: string;
+  cycle?: string;
+  entityKey?: string;
+  pipelineState?: string;
+  completenessScore?: number;
+  university?: { name: string; country: string; slug: string } | null;
+};
+
+/** Amount honesty: 0 has always meant "not stated" in this dataset — never
+ *  render "$0" for an unknown award. */
+function amountCopy(s: { amount: number; recurring: boolean }): string {
+  return s.amount > 0 ? `${fmtMoney(s.amount)}${s.recurring ? " / yr" : " one-time"}` : "Amount not stated";
+}
+
+/** Deadline honesty: chips for rolling/recurring, an explicit "no deadline on
+ *  record" line otherwise — and never a fabricated date. */
+function DeadlineHonesty({ s, compact }: { s: { deadline: string | null; deadlineKind?: string; cycle?: string; url?: string }; compact?: boolean }) {
+  const kind = s.deadlineKind ?? "";
+  const copy = deadlineKindCopy(kind, s.cycle);
+  const chipCls = "inline-flex items-center rounded-full border border-primary/30 bg-primary/8 text-primary text-[10.5px] font-semibold uppercase tracking-wider px-2 py-0.5";
+
+  if (kind === "rolling") {
+    return (
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <span className={chipCls}>{copy.chip}</span>
+        <span className="text-xs text-muted-foreground">{copy.copy}</span>
+      </div>
+    );
+  }
+  if (s.deadline) {
+    return (
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <DeadlineChip days={daysUntil(s.deadline)} />
+        <span className="text-xs text-muted-foreground">{fmtDate(s.deadline)}</span>
+        {kind === "recurring" && (
+          <span className={chipCls}>{copy.chip}{s.cycle ? ` · ${s.cycle}` : ""}</span>
+        )}
+      </div>
+    );
+  }
+  if (kind === "recurring") {
+    return (
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <span className={chipCls}>{copy.chip}</span>
+        <span className="text-xs text-muted-foreground">{copy.copy}</span>
+        {s.url && <a href={s.url} target="_blank" rel="noreferrer noopener" className="text-xs text-primary underline underline-offset-2">official page</a>}
+      </div>
+    );
+  }
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 ${compact ? "" : "mt-2.5"}`}>
+      <span className="text-xs text-muted-foreground">{copy.copy}</span>
+      {s.url && <a href={s.url} target="_blank" rel="noreferrer noopener" className="text-xs text-primary underline underline-offset-2">official page</a>}
+    </div>
+  );
+}
 
 type FitState = "ok" | "note" | "restricted" | "unknown";
 type FitRow = { label: string; state: FitState; text: string };
@@ -89,6 +157,10 @@ export function ScholarshipsView() {
   const [debounced, setDebounced] = useState("");
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ScholarshipDetail | null>(null);
+  const [detailPipeline, setDetailPipeline] = useState<PipelineBlock | null>(null);
+  const [detailErr, setDetailErr] = useState(false);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 250); return () => clearTimeout(t); }, [q]);
 
@@ -100,6 +172,35 @@ export function ScholarshipsView() {
     api<{ scholarships: Scholarship[] }>(`/api/scholarships?${sp}`).then((r) => setItems(r.scholarships));
   };
   useEffect(load, [matchedOnly, kind, debounced]);
+
+  // Detail fetch (additive, R23): one extra GET when a detail is opened — the
+  // list fetch above is untouched. Includes the pipeline provenance block.
+  // Loading is DERIVED (id set, nothing back yet, no error) so the effect body
+  // never calls setState synchronously.
+  useEffect(() => {
+    if (!detailId) return;
+    let alive = true;
+    api<{ scholarship: ScholarshipDetail; pipeline: PipelineBlock }>(`/api/scholarships?id=${detailId}`)
+      .then((r) => { if (alive) { setDetail(r.scholarship); setDetailPipeline(r.pipeline ?? null); } })
+      .catch(() => { if (alive) setDetailErr(true); });
+    return () => { alive = false; };
+  }, [detailId]);
+
+  // Open/close own the resets (event handlers may setState freely); the effect
+  // above only handles the network.
+  const openDetail = (id: string) => {
+    setDetailId(id);
+    setDetail(null);
+    setDetailPipeline(null);
+    setDetailErr(false);
+  };
+  const closeDetail = () => {
+    setDetailId(null);
+    setDetail(null);
+    setDetailPipeline(null);
+    setDetailErr(false);
+  };
+  const detailLoading = detailId !== null && detail === null && !detailErr;
 
   const toggleCompare = (s: Scholarship) => {
     setCompareIds((ids) => {
@@ -127,7 +228,7 @@ export function ScholarshipsView() {
       uid: `sch-${s.id}@unipath`,
       title: `Scholarship deadline: ${s.name}`,
       allDayDate: s.deadline!.slice(0, 10),
-      description: `${s.provider} · ${fmtMoney(s.amount)}${s.recurring ? " per year" : " one-time"}. Exported from your UniPath scholarship list.`,
+      description: `${s.provider} · ${s.amount > 0 ? `${fmtMoney(s.amount)}${s.recurring ? " per year" : " one-time"}` : "amount not stated"}. Exported from your UniPath scholarship list.`,
       location: s.provider,
     }));
     downloadIcs(buildIcs(events, "UniPath scholarship deadlines"), "unipath-scholarships.ics");
@@ -176,16 +277,14 @@ export function ScholarshipsView() {
                   inCompare ? "border-primary/50 bg-primary/4" : "hairline",
                 )}>
                   <div className="flex items-start justify-between gap-3 mb-2">
-                    <h3 className="font-display text-[17px] font-semibold leading-snug">{s.name}</h3>
+                    <h3 className="font-display text-[17px] font-semibold leading-snug">
+                      <button type="button" onClick={() => openDetail(s.id)} className="text-left w-full hover:underline underline-offset-4 decoration-accent/60" aria-label={`Open details for ${s.name}`}>{s.name}</button>
+                    </h3>
                     <span className="shrink-0 text-[11px] font-bold text-primary bg-primary/8 rounded-full px-2 py-1">{s.matchScore}% match</span>
                   </div>
-                  <div className="text-xs text-muted-foreground">{s.provider} · {s.kind} · {fmtMoney(s.amount)}{s.recurring ? " / yr" : " one-time"}</div>
-                  {s.deadline && (
-                    <div className="mt-2.5 flex items-center gap-2">
-                      <DeadlineChip days={daysUntil(s.deadline)} />
-                      <span className="text-xs text-muted-foreground">{fmtDate(s.deadline)}</span>
-                    </div>
-                  )}
+                  <div className="text-xs text-muted-foreground">{s.provider} · {s.kind} · {amountCopy(s)}</div>
+                  {/* Deadline honesty (R23): rolling/recurring chips, never a fabricated date. */}
+                  <DeadlineHonesty s={s} />
                   <p className="text-[13px] text-muted-foreground leading-relaxed mt-3 line-clamp-2">{s.description}</p>
 
                   {(s.matchReasons?.length ?? 0) > 0 && (
@@ -199,6 +298,7 @@ export function ScholarshipsView() {
                   )}
 
                   <div className="mt-auto flex gap-2 pt-4 flex-wrap">
+                    <Button size="sm" variant="outline" onClick={() => openDetail(s.id)}><Info size={13} className="mr-1.5" /> Details</Button>
                     <Button size="sm" variant="outline" onClick={() => go("counselor")}><PenLine size={13} className="mr-1.5" />{s.needsEssay ? "Prep essay" : "Check fit"}</Button>
                     <Button size="sm" variant={inCompare ? "secondary" : "ghost"}
                       className={cn("h-8", inCompare && "text-primary border-primary/40")}
@@ -261,13 +361,25 @@ export function ScholarshipsView() {
                   <tr className="bg-secondary/25">
                     <th scope="row" className="text-left text-[10.5px] uppercase tracking-wider text-muted-foreground px-2.5 py-2">Money</th>
                     {compared.map((s) => (
-                      <td key={s.id} className="px-2.5 py-2 font-display font-semibold text-accent">{fmtMoney(s.amount)}<span className="text-[10px] font-normal text-muted-foreground">{s.recurring ? " / yr" : " one-time"}</span></td>
+                      <td key={s.id} className="px-2.5 py-2 font-display font-semibold text-accent">
+                        {/* Amount honesty: 0 means "not stated", never "$0". */}
+                        {s.amount > 0 ? <>{fmtMoney(s.amount)}<span className="text-[10px] font-normal text-muted-foreground">{s.recurring ? " / yr" : " one-time"}</span></> : <span className="font-normal text-muted-foreground">Amount not stated</span>}
+                      </td>
                     ))}
                   </tr>
                   <tr>
                     <th scope="row" className="text-left text-[10.5px] uppercase tracking-wider text-muted-foreground px-2.5 py-2">Deadline</th>
                     {compared.map((s) => (
-                      <td key={s.id} className="px-2.5 py-2">{s.deadline ? <span className="inline-flex items-center gap-1.5"><DeadlineChip days={daysUntil(s.deadline)} /> <span className="text-[11px] text-muted-foreground">{fmtDate(s.deadline)}</span></span> : <span className="text-muted-foreground">not dated</span>}</td>
+                      <td key={s.id} className="px-2.5 py-2">
+                        {/* Deadline honesty (R23): no fabricated dates. */}
+                        {s.deadline && (s as PipelineScholarship).deadlineKind !== "rolling" ? (
+                          <span className="inline-flex items-center gap-1.5"><DeadlineChip days={daysUntil(s.deadline)} /> <span className="text-[11px] text-muted-foreground">{fmtDate(s.deadline)}</span></span>
+                        ) : (s as PipelineScholarship).deadlineKind === "rolling" ? (
+                          <span className="text-[11px] text-muted-foreground">Rolling — no fixed deadline</span>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">No deadline on record — check the official page</span>
+                        )}
+                      </td>
                     ))}
                   </tr>
                   <tr className="bg-secondary/25">
@@ -307,6 +419,76 @@ export function ScholarshipsView() {
           <p className="text-[11px] text-muted-foreground leading-relaxed border-t hairline pt-2.5">
             Eligibility text is what the Atlas has on file (community-maintained, non-authoritative). Confirm on the official page before you build a plan around any scholarship.
           </p>
+        </DialogContent>
+      </Dialog>
+
+      {/* scholarship detail dialog (R23): single additive fetch on open, with
+          the pipeline "Sources & verification" panel and honest amounts. */}
+      <Dialog open={detailId !== null} onOpenChange={(v) => { if (!v) closeDetail(); }}>
+        <DialogContent className="sm:max-w-2xl max-h-[86vh] overflow-y-auto readiness-scroll">
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2">
+              <Landmark size={16} className="text-accent" /> {detail?.name ?? "Scholarship details"}
+            </DialogTitle>
+            <DialogDescription>
+              {detail ? `${detail.provider}${detail.kind ? ` · ${detail.kind}` : ""}` : "Loading the record…"}
+            </DialogDescription>
+          </DialogHeader>
+
+          {detailErr && (
+            <p className="text-sm text-destructive" role="alert">Couldn't load the details. Close this and try again — nothing is shown half-loaded.</p>
+          )}
+
+          {detail && (
+            <div className="space-y-4">
+              <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 rounded-xl border hairline bg-background px-4 py-3.5">
+                <div>
+                  <dt className="text-[10.5px] uppercase tracking-wider text-muted-foreground">Amount</dt>
+                  <dd className="text-sm font-semibold mt-0.5">{amountCopy(detail)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[10.5px] uppercase tracking-wider text-muted-foreground">Deadline</dt>
+                  <dd className="mt-0.5"><DeadlineHonesty s={detail} compact /></dd>
+                </div>
+                {detail.university?.name && (
+                  <div>
+                    <dt className="text-[10.5px] uppercase tracking-wider text-muted-foreground">Linked university</dt>
+                    <dd className="text-sm mt-0.5">{detail.university.name} <span className="text-muted-foreground">· {detail.university.country}</span></dd>
+                  </div>
+                )}
+                {detail.entityKey && (
+                  <div>
+                    <dt className="text-[10.5px] uppercase tracking-wider text-muted-foreground">Record key</dt>
+                    <dd className="text-[12px] font-mono mt-0.5 break-all text-muted-foreground">{detail.entityKey}</dd>
+                  </div>
+                )}
+              </dl>
+
+              {detail.description && (
+                <p className="text-[13.5px] leading-relaxed text-foreground/90">{detail.description}</p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {detail.url && (
+                  <a href={detail.url} target="_blank" rel="noopener noreferrer nofollow">
+                    <Button size="sm" variant="outline"><ExternalLink size={13} className="mr-1.5" /> Official page — the final word</Button>
+                  </a>
+                )}
+              </div>
+
+              {detailPipeline?.state === "needs_review" && (
+                <Alert className="border-accent/45 bg-accent/8">
+                  <AlertTriangle className="text-accent" />
+                  <AlertTitle className="font-display text-[15px]">Conflicting evidence under review</AlertTitle>
+                  <AlertDescription className="text-[13px] leading-relaxed">
+                    Some facts have conflicting evidence between sources. The conflicting claims are preserved below — we don't silently pick one.
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              <PipelineProvenancePanel pipeline={detailLoading ? undefined : detailPipeline} entityType="scholarship" />
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

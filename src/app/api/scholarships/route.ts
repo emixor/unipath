@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { currentUserFromRequest } from "@/lib/session";
 import { parse, serializeUser } from "@/lib/server-utils";
 import { toUS4 } from "@/lib/grades";
+import { provenanceBlock } from "@/lib/pipeline/serve";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,22 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const me = await currentUserFromRequest(req);
   const user = me ? serializeUser(me, true) : null;
+
+  // Single-scholarship fetch (additive, R23): detail pages request one record
+  // plus its field-level pipeline evidence block.
+  const singleId = sp.get("id");
+  if (singleId) {
+    const s = await db.scholarship.findUnique({
+      where: { id: singleId },
+      include: { university: { select: { name: true, country: true, slug: true } } },
+    });
+    if (!s) return Response.json({ error: "Scholarship not found" }, { status: 404 });
+    const pipeline = await provenanceBlock("scholarship", s.id, s.pipelineState, s.completenessScore);
+    return Response.json({
+      scholarship: { ...s, deadline: s.deadline?.toISOString() ?? null },
+      pipeline,
+    });
+  }
 
   const items = await db.scholarship.findMany({ include: { university: { select: { name: true, country: true, slug: true } } } });
 

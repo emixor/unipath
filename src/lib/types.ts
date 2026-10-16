@@ -3,7 +3,8 @@ export type View =
   | "applications" | "documents" | "roadmap" | "planner" | "counselor" | "portfolio" | "offers" | "wellbeing"
   | "roster"
   | "community" | "stories" | "people" | "messages" | "events" | "wiki"
-  | "tools" | "profile" | "settings";
+  | "tools" | "profile" | "settings"
+  | "datahub";
 
 export type RosterStudent = {
   linkId: string; flag: string; linkedAt: string;

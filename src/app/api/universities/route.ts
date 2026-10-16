@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { parse, serializeUniversity } from "@/lib/server-utils";
+import { provenanceBlock } from "@/lib/pipeline/serve";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,11 @@ export async function GET(req: NextRequest) {
       include: { scholarships: true },
     });
     if (!uni) return Response.json({ error: "University not found" }, { status: 404 });
-    return Response.json({ university: serializeUniversity(uni), scholarships: uni.scholarships });
+    // Pipeline block (additive, R23): field-level evidence + verification state.
+    // pre-pipeline rows get state "unprocessed" and an empty provenance list —
+    // the UI renders "no machine evidence yet", never a fabricated source.
+    const pipeline = await provenanceBlock("university", uni.id, uni.pipelineState, uni.completenessScore);
+    return Response.json({ university: serializeUniversity(uni), scholarships: uni.scholarships, pipeline });
   }
 
   const q = (sp.get("q") ?? "").trim().toLowerCase();
@@ -69,5 +74,10 @@ export async function GET(req: NextRequest) {
   const regions = [...new Set(all.map((u) => u.region))].filter(Boolean).sort();
   const languages = [...new Set(all.flatMap((u) => parse<string[]>(u.languages, [])))].sort();
 
-  return Response.json({ universities: items.slice(0, 120), total: items.length, countries, regions, languages });
+  // Pagination (additive, R23): the pipeline publishes 100s of universities, so
+  // the Atlas can page. Defaults preserve the historic 120-row contract.
+  const limit = Math.min(Math.max(Number(sp.get("limit") ?? 120), 1), 500);
+  const offset = Math.max(Number(sp.get("offset") ?? 0), 0);
+
+  return Response.json({ universities: items.slice(offset, offset + limit), total: items.length, countries, regions, languages, offset, limit });
 }

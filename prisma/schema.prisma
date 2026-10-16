@@ -195,6 +195,8 @@ model University {
   feeWaiverNote     String            @default("") // waiver criteria summary; "" = unknown
   feeSource         String            @default("") // provenance for the fee figure
   feeVerifiedAt     DateTime?         // when the fee figure was last human-checked
+  pipelineState     String            @default("unprocessed") // unprocessed | machine-verified | provisional | needs_review
+  completenessScore Int               @default(0) // 0-100 per published rubric (see docs/pipeline)
   applications     Application[]
   scholarships     Scholarship[]
   offers           Offer[]
@@ -218,7 +220,12 @@ model Scholarship {
   needsEssay         Boolean     @default(false)
   description        String      @default("")
   url                String      @default("")
+  deadlineKind       String      @default("") // fixed | rolling | recurring | unknown ("" = pre-pipeline)
+  cycle              String      @default("") // academic cycle e.g. "2026-27" when source states one
+  entityKey          String      @default("") // canonical pipeline dedup key (wikidata:Q… / web:domain)
   universityId       String?
+  pipelineState      String      @default("unprocessed")
+  completenessScore  Int         @default(0)
   university         University? @relation(fields: [universityId], references: [id])
 }
 
@@ -769,3 +776,159 @@ model DataFlag {
   createdAt    DateTime  @default(now())
   resolvedAt   DateTime?
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DATA PIPELINE — discovery, verification, provenance (GPT_SCRAPER_SUGGESTION)
+// Additive-only models. Nothing above this block was altered. The pipeline
+// never writes to User/Application/operator tables; it publishes into
+// University/Scholarship transactionally + idempotently.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Version-controlled source registry (editable without touching the engine).
+/// Health + counters feed dynamic source ranking: reliable high-yield sources
+/// get more crawl capacity, failing ones get paused/quarantined.
+model PipelineSource {
+  id             String    @id @default(cuid())
+  key            String    @unique // stable id: "wikidata.sparql", "ror.api", "erasmus.catalogue"…
+  name           String
+  domain         String    // registrable domain actually fetched
+  tier           Int       // 1 = official/primary, 2 = trusted open data, 3 = secondary (discovery only)
+  adapter        String    // adapter key: "wikidata-universities", "ror-enrich", "portal-scholarships"…
+  country        String    @default("") // "" = global coverage
+  entryUrl       String    @default("") // canonical entry point
+  license        String    @default("") // e.g. "CC0-1.0", "CC-BY-4.0", "site-terms"
+  licenseUrl     String    @default("")
+  robotsState    String    @default("unchecked") // unchecked | allowed | restricted | blocked
+  rateMs         Int       @default(1000) // min ms between requests to this domain
+  maxConcurrent  Int       @default(1)
+  notes          String    @default("") // terms-of-use/attribution notes
+  enabled        Boolean   @default(true)
+  priority       Int       @default(50) // lower = scheduled sooner
+  // health + dynamic ranking
+  health         String    @default("unknown") // unknown | healthy | degraded | down | quarantined
+  okCount        Int       @default(0)
+  failCount      Int       @default(0)
+  recordsYielded Int       @default(0)
+  lastCrawlAt    DateTime?
+  lastAttemptAt  DateTime?
+  lastChangeAt   DateTime?
+  lastError      String    @default("")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  jobs           CrawlJob[]
+  observations   PipelineObservation[]
+}
+
+/// One pipeline execution (manual trigger, scheduler tick batch, or boot resume).
+model PipelineRun {
+  id           String    @id @default(cuid())
+  kind         String    // backfill | incremental | verify | discovery | maintenance
+  trigger      String    // manual | scheduler | boot
+  status       String    @default("running") // running | done | failed | stopped
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  jobsTotal    Int       @default(0)
+  jobsDone     Int       @default(0)
+  jobsFailed   Int       @default(0)
+  jobsSkipped  Int       @default(0) // unchanged content, dedup, policy-skip
+  unisDiscovered  Int    @default(0)
+  schsDiscovered  Int    @default(0)
+  unisEnriched    Int    @default(0)
+  schsEnriched    Int    @default(0)
+  fieldsProvenanced Int  @default(0)
+  notes        String    @default("[]") // JSON [{t, level, msg}]
+  jobs         CrawlJob[]
+}
+
+/// Durable, resumable work queue. Restart-safe: leases + nextRunAt + attempts.
+model CrawlJob {
+  id           String    @id @default(cuid())
+  runId        String?
+  run          PipelineRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  sourceId     String
+  source       PipelineSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  kind         String    // discover | fetch | verify | enrich
+  url          String    @default("")
+  entityHint   String    @default("") // university | scholarship | page
+  payload      String    @default("{}") // JSON adapter params (cursor, batch, entityId…)
+  status       String    @default("queued") // queued | running | done | failed | dead | skipped
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(4)
+  nextRunAt    DateTime  @default(now()) // backoff-aware
+  leasedBy     String    @default("") // worker id
+  leasedAt     DateTime?
+  leaseUntil   DateTime?
+  lastError    String    @default("")
+  errorClass   String    @default("") // transient | permanent | policy | parse | db | quota
+  httpStatus   Int?
+  contentHash  String    @default("") // last observed content hash
+  etag         String    @default("")
+  lastModified String    @default("")
+  priority     Int       @default(50)
+  resultCount  Int       @default(0)
+  durationMs   Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  observations PipelineObservation[]
+
+  @@index([status, nextRunAt])
+  @@index([sourceId, status])
+}
+
+/// Staging area: every extracted record lands here first with its evidence.
+/// Publication into live tables happens only through the publish gate.
+/// Idempotence: (sourceId, entityKey) unique — same entity re-observed = update.
+model PipelineObservation {
+  id           String    @id @default(cuid())
+  jobId        String?
+  job          CrawlJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  sourceId     String
+  source       PipelineSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  entityType   String    // university | scholarship
+  entityKey    String    // canonical dedup key: wikidata QID, ror id, url-key
+  entityUrl    String    @default("") // evidence/canonical page URL
+  name         String    @default("")
+  raw          String    @default("{}") // JSON raw extracted record
+  status       String    @default("staged") // staged | published | rejected | quarantined | merged
+  rejectReason String    @default("")
+  contentHash  String    @default("") // record hash — unchanged = skip republish
+  publishedId  String    @default("") // live University/Scholarship id after publish
+  publishNote  String    @default("") // gate decisions for the audit trail
+  firstSeenAt  DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([sourceId, entityKey])
+  @@index([status])
+}
+
+/// Field-level evidence (core requirement). Every important field carries its
+/// own provenance — not a generic link list on the record.
+model FieldProvenance {
+  id             String   @id @default(cuid())
+  entityType     String   // university | scholarship
+  entityId       String   // live entity id
+  field          String   // e.g. "website", "tuitionIntl", "deadline", "amount"
+  value          String   @default("") // normalized value (string form)
+  rawValue       String   @default("") // exactly as the source stated it
+  sourceKey      String   // PipelineSource.key
+  sourceUrl      String   // direct evidence URL for THIS claim
+  evidence       String   @default("") // ≤300-char supporting excerpt/locator
+  method         String   // sparql | api | jsonld | html | feed | seed | manual
+  confidence     String   @default("medium") // high | medium | low
+  cycle          String   @default("") // academic year / application cycle when relevant
+  language       String   @default("")
+  contentHash    String   @default("")
+  firstSeenAt    DateTime @default(now())
+  lastVerifiedAt DateTime @default(now())
+
+  @@unique([entityType, entityId, field, sourceKey])
+  @@index([entityType, entityId])
+}
+
+/// Tiny KV store for worker coordination: leader lease, LLM budget, cursors.
+model PipelineState {
+  id        String   @id // e.g. "leader", "cursor:wikidata:universities"
+  value     String   @default("{}")
+  updatedAt DateTime @updatedAt
+}
+
