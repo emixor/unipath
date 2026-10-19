@@ -23,7 +23,7 @@ import { politeFetch, FetchError } from "./fetcher";
 import { CircuitBreaker, classifyHttpStatus } from "./circuit";
 import { ensureRegistry, seedSourceFor } from "./registry";
 import { getAdapter } from "./adapters";
-import { publishObservation } from "./publish";
+import { publishObservation, publishProgramme } from "./publish";
 import { writeProvenance } from "./provenance-writer";
 import { recordHash } from "./entity-resolution";
 import type { FieldClaim } from "./types";
@@ -35,6 +35,11 @@ const MAX_BACKOFF_MS = 60 * 60_000;  // 60 min cap on any retry delay
 const VERIFY_HORIZON_DAYS = 60;      // deadline proximity window for verify jobs
 const REVERIFY_AFTER_DAYS = 30;      // stale FieldProvenance re-verify age
 const DEFAULT_RECRAWL_HOURS: Record<number, number> = { 1: 72, 2: 24, 3: 168 };
+// autonomous discovery cycles (KV-gated; spec §15 job classes)
+const DISCOVERY_ASSESS_EVERY_MIN = 10;
+const DISCOVERY_CHANNELS_EVERY_MIN = 30;
+const DISCOVERY_COVERAGE_EVERY_H = 6;
+const PARSER_MAINTENANCE_EVERY_H = 6;
 
 /* ————— kill switch + logging ————— */
 
@@ -159,8 +164,9 @@ export interface EnqueueSpec {
   priority?: number;
 }
 
-function sourceFlavor(source: PipelineSource): "openalex" | "wikidata" | "ror" | "portal" | "official-site" {
+function sourceFlavor(source: PipelineSource): "openalex" | "wikidata" | "ror" | "portal" | "official-site" | "discovery" {
   const hay = `${source.key} ${source.adapter}`.toLowerCase();
+  if (source.adapter === "discovery") return "discovery";
   if (hay.includes("openalex")) return "openalex";
   if (hay.includes("wikidata")) return "wikidata";
   if (hay.includes("ror")) return "ror";
@@ -172,7 +178,8 @@ function sourceFlavor(source: PipelineSource): "openalex" | "wikidata" | "ror" |
 export function initialJobSpec(source: PipelineSource): EnqueueSpec {
   const flavor = sourceFlavor(source);
   const payload =
-    flavor === "openalex" ? { cursor: "*", perPage: 200 }
+    flavor === "discovery" ? { stage: "channels" }
+    : flavor === "openalex" ? { cursor: "*", perPage: 200 }
     : flavor === "wikidata" ? { entity: "university", batch: 800 }
     : flavor === "ror" ? { mode: "enrich" }
     : flavor === "official-site" ? { batch: 20 }
@@ -405,12 +412,31 @@ export async function executeJob(job: CrawlJob, workerId: string): Promise<{ ok:
     return failJob(job, source, { errorClass: "permanent", message: `no adapter registered for "${source.adapter}"` }, 0, []);
   }
 
-  // 2. Adapter context — fetch is the ONLY way out to the network.
+  // 2. Adapter context — fetch is the ONLY way out to the network; db is the
+  //    ONLY way out to the database (discovery adapter owns its writes).
   const logs: string[] = [];
+  // active declarative parser config (spec §7.3): when the source has one,
+  // generic adapters prefer it over heuristic extraction.
+  let parserConfig: AdapterContext["parserConfig"] = null;
+  if (source.configVersion > 0) {
+    try {
+      const pc = await db.parserConfig.findFirst({
+        where: { sourceKey: source.key, version: source.configVersion, status: "active" },
+        select: { id: true, pageType: true, config: true },
+      });
+      if (pc) {
+        parserConfig = { id: pc.id, pageType: pc.pageType, data: JSON.parse(pc.config) };
+      }
+    } catch {
+      parserConfig = null; // corrupt config → honest heuristic fallback
+    }
+  }
   const ctx: AdapterContext = {
     sourceKey: source.key,
     now: new Date(),
     fetch: buildFetch(source),
+    db,
+    parserConfig,
     log: (level, msg) => {
       logs.push(`${level}: ${String(msg).slice(0, 240)}`);
       if (logs.length > 10) logs.shift();
@@ -557,6 +583,30 @@ export async function executeJob(job: CrawlJob, workerId: string): Promise<{ ok:
     } catch (e) {
       // A crashed publish leaves the observation staged — next tick retries it.
       logLine("error", "publishObservation threw", { observationId: obs.id, error: String(e).slice(0, 200) });
+    }
+  }
+
+  // 5b. Programmes (spec §11): extracted programme rows bound to known
+  //     universities publish through their own mini-gate.
+  for (const group of out.programmes ?? []) {
+    let uniId = group.universityId ?? "";
+    if (!uniId && group.universitySlug) {
+      const uni = await db.university.findUnique({ where: { slug: group.universitySlug }, select: { id: true } });
+      uniId = uni?.id ?? "";
+    }
+    if (!uniId) continue; // programmes only ever attach to known universities
+    let written = 0;
+    for (const p of group.programmes.slice(0, 40)) {
+      try {
+        const r = await publishProgramme(uniId, p, source.key, job.url || source.entryUrl);
+        if (r.action === "published" || r.action === "updated") written += 1;
+      } catch (e) {
+        logLine("warn", "publishProgramme failed", { error: String(e).slice(0, 160) });
+      }
+    }
+    if (written > 0) {
+      metrics.fieldsProvenanced = (metrics.fieldsProvenanced ?? 0) + written;
+      logLine("info", "programmes published", { source: source.key, universityId: uniId, written });
     }
   }
 
@@ -831,6 +881,73 @@ async function cleanupOld(): Promise<{ jobs: number; observations: number }> {
   return { jobs: jobsOld.length, observations: obsOld.length };
 }
 
+/* ————— autonomous discovery cycles (spec §15 job classes) ————— */
+
+/** KV-gated cadence: enqueue a job for the discovery source at most every X. */
+async function gatedEnqueue(
+  gateKey: string,
+  intervalMs: number,
+  payload: Record<string, unknown>,
+): Promise<number> {
+  const now = Date.now();
+  const last = await db.pipelineState.findUnique({ where: { id: gateKey }, select: { value: true } });
+  const lastMs = last ? Number(last.value) || 0 : 0;
+  if (now - lastMs < intervalMs) return 0;
+  const src = await db.pipelineSource.findUnique({ where: { key: "unipath.discovery" } });
+  if (!src || !src.enabled) return 0;
+  // one active job per stage — duplicate suppression (spec §15.2)
+  const stage = String(payload.stage ?? "channels");
+  const active = await db.crawlJob.findFirst({
+    where: { sourceId: src.id, status: { in: ["queued", "running"] }, payload: { contains: `"stage":"${stage}"` } },
+    select: { id: true },
+  });
+  if (active) return 0;
+  await db.crawlJob.create({
+    data: {
+      sourceId: src.id,
+      kind: "discover",
+      url: "",
+      payload: stableStringify(payload),
+      entityHint: "university",
+      priority: 18, // just under deadline verifies, ahead of bulk crawls
+    },
+  });
+  await db.pipelineState.upsert({
+    where: { id: gateKey },
+    update: { value: String(now) },
+    create: { id: gateKey, value: String(now) },
+  });
+  return 1;
+}
+
+/** (f) assess due candidates every DISCOVERY_ASSESS_EVERY_MIN minutes. */
+async function discoveryAssessCycle(): Promise<number> {
+  // cheap pre-check: are there candidates to assess at all?
+  const due = await db.discoveryCandidate.count({
+    where: {
+      status: { in: ["discovered", "queued", "approved", "temporarily_unavailable", "needs_review"] },
+      OR: [{ reassessAt: null }, { reassessAt: { lte: new Date() } }],
+    },
+  });
+  if (due === 0) return 0;
+  return gatedEnqueue("discovery:assess:gate", DISCOVERY_ASSESS_EVERY_MIN * 60_000, { stage: "assess", limit: 12 });
+}
+
+/** (g) run discovery channels every DISCOVERY_CHANNELS_EVERY_MIN minutes. */
+async function discoveryChannelsCycle(): Promise<number> {
+  return gatedEnqueue("discovery:channels:gate", DISCOVERY_CHANNELS_EVERY_MIN * 60_000, { stage: "channels", maxCandidates: 15 });
+}
+
+/** (h) recompute coverage gaps every DISCOVERY_COVERAGE_EVERY_H hours. */
+async function discoveryCoverageCycle(): Promise<number> {
+  return gatedEnqueue("discovery:coverage:gate", DISCOVERY_COVERAGE_EVERY_H * 3_600_000, { stage: "coverage" });
+}
+
+/** (i) parser maintenance every PARSER_MAINTENANCE_EVERY_H hours. */
+async function parserMaintenanceCycle(): Promise<number> {
+  return gatedEnqueue("discovery:parsers:gate", PARSER_MAINTENANCE_EVERY_H * 3_600_000, { stage: "parsers" });
+}
+
 /** One bounded maintenance pass. Every branch is independently failure-safe. */
 export async function schedulerTick(): Promise<void> {
   if (!pipelineEnabled()) return;
@@ -839,6 +956,10 @@ export async function schedulerTick(): Promise<void> {
     ["reenqueueDueRecrawls", reenqueueDueRecrawls],
     ["deadlineProximityVerify", deadlineProximityVerify],
     ["staleReverify", staleReverify],
+    ["discoveryAssessCycle", discoveryAssessCycle],
+    ["discoveryChannelsCycle", discoveryChannelsCycle],
+    ["discoveryCoverageCycle", discoveryCoverageCycle],
+    ["parserMaintenanceCycle", parserMaintenanceCycle],
     ["cleanupOld", cleanupOld],
   ] as const) {
     try {

@@ -212,3 +212,20 @@ GPT_SCRAPER_SUGGESTION.md executed end-to-end: discovery, extraction, verificati
 - Policy decisions: Wikidata bulk endpoints DISABLED (robots.txt disallows /sparql + /w/api.php for *) — OpenAlex (CC0) + ROR (CC-BY-4.0) are the authorized channels; Chevening 403/DAAD unreachable recorded; Wikipedia = Tier-3 leads only.
 - Results: universities 68 → 3,797 (173 countries), scholarships 20 → 21 (Eiffel live-published), 17,581 provenance rows, 0 quality violations; 217/217 tests (124 new); docs/pipeline/{AUDIT,PIPELINE,REPORT}.md.
 - Recurring P0 re-fixed on arrival: src/middleware.ts had reappeared (deleted again).
+
+---
+## PATCH-31 — Autonomous Source Discovery Engine (SCRAPER_UPDATE_TASK)
+
+**Scope**: self-discovering source layer on top of the ingestion pipeline.
+
+- Schema (+additive): DiscoveryCandidate, ParserConfig, Programme; PipelineSource += authority/discoveryOrigin/allowedDomains/configVersion.
+- Discovery channels: link / sitemap / feed / directory / search / entity / domain-expansion — multilingual (terminology.ts, ~30 languages), bounded, SSRF-safe, dedup, spam-gated.
+- Trust assessment: evidence-based authority scoring → auto-restricted/needs_review/rejected/blocked verdicts; auto-registration of qualifying sources (no redeploy) with first crawl enqueue.
+- Adaptive extraction: declarative parser configs (whitelisted selectors, mini-DOM matcher, zero eval), heuristic + budget-capped LLM generation, 2-test promotion, drift demotion, repair + rollback.
+- Engine: discovery as a first-class adapter (unipath.discovery); scheduler cycles (assess 10m / channels 30m / coverage+parsers 6h) KV-gated; programmes publication path.
+- APIs: /api/pipeline/candidates (review actions, audit trail), /api/pipeline/parser-configs (promote/retire/rollback/reject), /api/pipeline/status discovery block.
+- UI: Data Hub Discovery tab (funnel, channel yield, coverage gaps, candidate review, parser lifecycle) + university Programmes section.
+- Tests: tests/pipeline-discovery.test.ts (49) → suite 281/281; tsc 0; lint 0.
+- Live run: 3 gov-authority sources auto-registered (turkiyeburslari.gov.tr, studyinjapan.go.jp, educationusa.state.gov); robots-blocked candidates refused (britishcouncil/study.eu/oecd); universities 68→3,960; provenance →18,332.
+
+Docs: docs/pipeline/PIPELINE.md Part 2 + REPORT.md addendum.

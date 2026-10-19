@@ -12,8 +12,12 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Badge } from "@/components/ui/badge";
 import { PipelineProvenancePanel, type PipelineBlock } from "@/components/views/pipeline-provenance";
-import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag, Heart, MessageSquare, Send, EyeOff, Trash2 } from "lucide-react";
+import { MapPin, ExternalLink, Scale, Star, Landmark, Plane, CalendarDays, Languages, GraduationCap, ArrowLeft, BadgeCheck, AlertTriangle, History, ShieldCheck, CircleCheck, CircleHelp, CircleAlert, CircleDashed, Flag, Heart, MessageSquare, Send, EyeOff, Trash2, ChevronDown } from "lucide-react";
+import { programmeTuitionCopy, programmeLevelCls } from "@/lib/pipeline/discovery-ui";
+import { cn } from "@/lib/utils";
 import type { University, Scholarship, FeedPost } from "@/lib/types";
 
 /** Fee provenance block served by serializeUniversity — null = not in the record. */
@@ -22,6 +26,13 @@ type UniWithFee = University & { fee?: FeeBlock };
 /** A university-scoped post (review or question) — same shape as a feed post plus kind/universityId. */
 type UniPost = FeedPost & { kind: string; universityId: string | null };
 type PostComment = NonNullable<FeedPost["comments"]>[number];
+/** Programme row (Task 24-b) — served additively by GET /api/universities?id=. */
+type ProgrammeRow = {
+  id: string; universityId: string; name: string; level: string; field: string;
+  language: string; durationMonths: number; tuitionIntl: number; currency: string;
+  tuitionRaw: string; applicationUrl: string; pipelineState: string;
+  sourceKey: string; sourceUrl: string; firstSeenAt: string; lastVerifiedAt: string;
+};
 
 const REVIEW_MIN_CHARS = 10;
 const REVIEW_MAX_CHARS = 3000;
@@ -511,11 +522,48 @@ function ReviewsQA({ uni }: { uni: University }) {
   );
 }
 
+/** One programme row — honest figures only: a published USD figure, the raw
+ * string as the source stated it, or an explicit "Not published". Never a guess. */
+function ProgrammeItem({ p }: { p: ProgrammeRow }) {
+  const tuition = programmeTuitionCopy({ tuitionIntl: p.tuitionIntl, tuitionRaw: p.tuitionRaw });
+  return (
+    <div className="py-3 first:pt-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium leading-snug">{p.name}</span>
+        {p.level ? <Badge className={cn("text-[10px] capitalize", programmeLevelCls(p.level))}>{p.level}</Badge> : null}
+        {p.pipelineState === "provisional" ? (
+          <Badge variant="outline" className="text-[10px]" title="Published from an official page by the pipeline, awaiting corroboration">provisional</Badge>
+        ) : null}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        {p.field ? <span className="text-muted-foreground">{p.field}</span> : null}
+        {p.language ? <span className="text-muted-foreground">{p.language}</span> : null}
+        {p.durationMonths > 0 ? <span className="text-muted-foreground tabular-nums">{p.durationMonths} mo</span> : null}
+        <span className={cn("tabular-nums", tuition.muted ? "text-muted-foreground" : "font-medium text-foreground/85")}>{tuition.text}</span>
+        {p.applicationUrl ? (
+          <a href={p.applicationUrl} target="_blank" rel="noopener noreferrer"
+            className="inline-flex min-h-[24px] items-center gap-1 font-medium underline underline-offset-2 hover:text-foreground">
+            Apply <ExternalLink size={11} aria-hidden="true" />
+          </a>
+        ) : null}
+        {p.sourceUrl ? (
+          <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer"
+            className="inline-flex min-h-[24px] items-center gap-1 text-muted-foreground underline underline-offset-2 hover:text-foreground">
+            Source <ExternalLink size={11} aria-hidden="true" />
+          </a>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function UniversityDetail({ id }: { id: string }) {
   const { go, compareIds, toggleCompare, toast } = useApp();
   const [uni, setUni] = useState<UniWithFee | null>(null);
   const [scholarships, setScholarships] = useState<Scholarship[]>([]);
   const [pipeline, setPipeline] = useState<PipelineBlock | null>(null);
+  const [programmes, setProgrammes] = useState<ProgrammeRow[]>([]);
+  const [progsOpen, setProgsOpen] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -524,8 +572,9 @@ export function UniversityDetail({ id }: { id: string }) {
     setLoadErr(false);
     // R23: the response now also carries the pipeline provenance block —
     // additive; every pre-pipeline field is untouched.
-    api<{ university: UniWithFee; scholarships: Scholarship[]; pipeline: PipelineBlock }>(`/api/universities?id=${id}`)
-      .then((r) => { setUni(r.university); setScholarships(r.scholarships); setPipeline(r.pipeline ?? null); })
+    // Task 24-b: + programmes (additive academic catalogue, name-asc, take 50).
+    api<{ university: UniWithFee; scholarships: Scholarship[]; pipeline: PipelineBlock; programmes?: ProgrammeRow[] }>(`/api/universities?id=${id}`)
+      .then((r) => { setUni(r.university); setScholarships(r.scholarships); setPipeline(r.pipeline ?? null); setProgrammes(r.programmes ?? []); })
       .catch(() => setLoadErr(true))
       .finally(() => setLoading(false));
   }, [id]);
@@ -721,6 +770,36 @@ export function UniversityDetail({ id }: { id: string }) {
           )}
         </aside>
       </div>
+
+      {/* ——— Programmes (Task 24-b): pipeline-published academic catalogue ——— */}
+      <section className="mt-10" aria-label="Programmes">
+        <Collapsible open={progsOpen} onOpenChange={setProgsOpen}>
+          <div className="rounded-2xl border hairline bg-card card-shadow overflow-hidden">
+            <CollapsibleTrigger asChild>
+              <button className="flex w-full items-center gap-2.5 px-5 py-4 text-left min-h-[44px]" aria-expanded={progsOpen}>
+                <GraduationCap size={17} className="text-primary shrink-0" aria-hidden="true" />
+                <h2 className="font-display text-lg font-semibold flex-1">Programmes</h2>
+                {programmes.length > 0 && (
+                  <Badge variant="secondary" className="text-[10px] tabular-nums">{programmes.length}</Badge>
+                )}
+                <ChevronDown size={16} aria-hidden="true"
+                  className={cn("shrink-0 text-muted-foreground transition-transform", progsOpen && "rotate-180")} />
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <div className="border-t hairline px-5 pb-5 pt-4">
+                {programmes.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No programmes on record yet — coverage grows as the pipeline verifies official pages.</p>
+                ) : (
+                  <div className="max-h-96 overflow-y-auto grabbing-scroll divide-y hairline">
+                    {programmes.map((p) => <ProgrammeItem key={p.id} p={p} />)}
+                  </div>
+                )}
+              </div>
+            </CollapsibleContent>
+          </div>
+        </Collapsible>
+      </section>
 
       {/* ——— Machine provenance (R23): conflicting-evidence notice + full evidence panel ——— */}
       {pipeline?.state === "needs_review" && (

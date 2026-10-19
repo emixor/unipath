@@ -1,0 +1,16 @@
+process.env.DATABASE_URL ||= "file:/home/z/my-project/db/custom.db";
+const { PrismaClient } = await import("@prisma/client");
+const db = new PrismaClient();
+await db.$queryRawUnsafe("PRAGMA busy_timeout=5000;");
+const byStatus = await db.discoveryCandidate.groupBy({ by: ["status"], _count: { _all: true } });
+console.log("candidates by status:", JSON.stringify(Object.fromEntries(byStatus.map(g => [g.status, g._count._all]))));
+const byOrigin = await db.discoveryCandidate.groupBy({ by: ["origin"], _count: { _all: true } });
+console.log("candidates by origin:", JSON.stringify(Object.fromEntries(byOrigin.map(g => [g.origin, g._count._all]))));
+const jobs = await db.crawlJob.findMany({ where: { source: { key: "unipath.discovery" } }, orderBy: { updatedAt: "desc" }, take: 6, select: { kind: true, status: true, payload: true, resultCount: true, lastError: true, durationMs: true } });
+for (const j of jobs) console.log("job:", j.kind, j.status, j.payload.slice(0, 40), "results:", j.resultCount, "dur:", j.durationMs, j.lastError ? "err: " + j.lastError.slice(0, 100) : "");
+const autoSources = await db.pipelineSource.findMany({ where: { discoveryOrigin: { notIn: ["seed"] } }, select: { key: true, authority: true, entryUrl: true, tier: true } });
+console.log("auto-registered sources:", autoSources.length);
+for (const s of autoSources.slice(0, 10)) console.log("  +", s.key, "|", s.authority, "| tier", s.tier, "|", s.entryUrl.slice(0, 60));
+const unis = await db.university.count(); const schs = await db.scholarship.count(); const prov = await db.fieldProvenance.count();
+console.log("live rows: unis", unis, "| schs", schs, "| provenance", prov);
+await db.$disconnect();

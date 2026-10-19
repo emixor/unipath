@@ -18,7 +18,7 @@ import {
   providerEntityKeys,
 } from "./entity-resolution";
 import { writeProvenance } from "./provenance-writer";
-import type { PublishResult, UniRecord, ScholarshipRecord, FieldClaim } from "./types";
+import type { PublishResult, UniRecord, ScholarshipRecord, FieldClaim, ProgrammeExtract } from "./types";
 
 /**
  * UniPath Data Pipeline — the publication gate.
@@ -743,4 +743,62 @@ export async function publishObservation(observationId: string): Promise<Publish
     return publishScholarship(obs.id, record as ScholarshipRecord, claims, source, obs.publishNote);
   }
   return publishUniversity(obs.id, record as UniRecord, claims, source, obs.publishNote);
+}
+
+// ------------------------------------------------------------- programmes
+
+/**
+ * Publish one extracted programme row against a known university (spec §11).
+ * Mini-gate: name required, honest defaults for unknowns, dedup per
+ * (universityId, entityKey). Tuition stays 0 unless the source stated a
+ * parseable figure — "not published" is never turned into a number.
+ */
+export async function publishProgramme(
+  universityId: string,
+  extract: ProgrammeExtract,
+  sourceKey: string,
+  sourceUrl: string,
+): Promise<{ action: "published" | "updated" | "skipped" | "rejected"; id?: string; reason: string }> {
+  const name = String(extract.name ?? "").trim().slice(0, 200);
+  if (!name) return { action: "rejected", reason: "missing-name" };
+  const uni = await db.university.findUnique({ where: { id: universityId }, select: { id: true } });
+  if (!uni) return { action: "rejected", reason: "unknown-university" };
+
+  const entityKey = `prog:${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 80)}`;
+  const level = ["bachelor", "master", "phd"].includes(extract.level) ? extract.level : extract.level ? "other" : "";
+  // tuition: only a real parsed USD figure counts; display FX is display-only
+  const money = parseMoney(`${extract.tuitionRaw}`);
+  const usd = money.amount !== null && money.amount > 0 ? toUSDDisplay(money.amount, money.currency) : null;
+  const data = {
+    name,
+    level,
+    field: String(extract.field ?? "").slice(0, 120),
+    language: String(extract.language ?? "").slice(0, 60),
+    durationMonths: 0,
+    tuitionIntl: usd && usd > 0 ? Math.round(usd) : 0,
+    tuitionRaw: String(extract.tuitionRaw ?? "").slice(0, 120),
+    applicationUrl: String(extract.applicationUrl ?? "").slice(0, 500),
+    sourceKey: String(sourceKey ?? "").slice(0, 100),
+    sourceUrl: String(sourceUrl ?? "").slice(0, 500),
+    lastVerifiedAt: new Date(),
+  };
+
+  const existing = await db.programme.findUnique({
+    where: { universityId_entityKey: { universityId, entityKey } },
+    select: { id: true, tuitionIntl: true, applicationUrl: true, lastVerifiedAt: true },
+  });
+  if (!existing) {
+    const row = await db.programme.create({
+      data: { universityId, entityKey, ...data, currency: "USD", pipelineState: "provisional" },
+      select: { id: true },
+    });
+    return { action: "published", id: row.id, reason: "created" };
+  }
+  const changed =
+    existing.tuitionIntl !== data.tuitionIntl ||
+    (data.applicationUrl && existing.applicationUrl !== data.applicationUrl);
+  await db.programme.update({ where: { id: existing.id }, data });
+  return changed
+    ? { action: "updated", id: existing.id, reason: "fields-changed" }
+    : { action: "skipped", id: existing.id, reason: "unchanged" };
 }

@@ -121,3 +121,124 @@ REPORT.md with per-URL outcomes.
   55s job budget, ≤4 jobs per 15s pass, bounded pagination caps
 - SQLite WAL + busy_timeout; batched small writes; content-hash skip
 - no headless browser, no LLM extraction in this build (deterministic only)
+
+---
+
+# Part 2 — Autonomous Source Discovery (SCRAPER_UPDATE_TASK spec)
+
+The ingestion pipeline above processes a **registry**. The discovery engine
+(spec §5) is the layer that *grows* the registry on its own. It is a
+first-class queue citizen (`unipath.discovery` source, adapter `discovery`),
+so leases, retries, DLQ and kill-switch apply to it like any other job.
+
+## The loop
+
+```
+ channels ──▶ DiscoveryCandidate (state machine) ──▶ trust assessment
+    ▲                    │                                │
+    │   saturation +     │        approve ────────────────┘
+    │   coverage stats   ▼                ▼
+    └──────── feedback ◀── stats KV        PipelineSource (auto.<domain>)
+                                          + first CrawlJob → normal ingestion
+```
+
+## Channels (`src/lib/pipeline/discovery/channels.ts`)
+
+| Channel | Origin tag | What it does | Bounds/run |
+|---|---|---|---|
+| **link** (A) | `link` | Mines relevant links from registered sources (multilingual scoring); own-domain funding pages of university sources become direct `fetch` jobs (official-site "pages" stage) | ≤15 candidates, ≤3 direct jobs |
+| **sitemap** (B) | `sitemap` | robots.txt `Sitemap:` directives + conventional fallbacks, `<loc>` relevance filter | ≤2 sitemaps, ≤15 candidates |
+| **feed** (B) | `feed` | `<link rel=alternate>` autodiscovery + RSS/Atom item links | ≤40 items, ≤15 candidates |
+| **directory** (C) | `directory` | Curated official-agency catalogue (16 national portals) seeded as candidates for assessment — authority is still *verified*, never assumed | budget-capped |
+| **search** (D) | `search` | Pluggable provider (`UNIPATH_SEARCH_PROVIDER`, default z-ai web_search, `none` = fully functional without), gap-driven query templates (§5.1-D), diminishing-returns gate with exploration ticks (§5.4) | ≤2 queries, ≤8 results each |
+| **entity** (F/G) | `entity` | Derives funding-page URLs for published universities (rotating KV cursor) + provider-domain harvesting | ≤15 candidates |
+| **domain-expansion** (H) | `domain-expansion` | Outbound links of approved sources, higher relevance threshold, depth ≤2 | ≤6 candidates |
+
+Channels run round-robin ("least recently run first") in bounded batches
+every 30 min (scheduler gate). Everything flows through
+`enqueueCandidates()`: normalize → SSRF-safety (`isSafeUrl`) → spam
+deny-list → relevance gate (multilingual terminology, ~30 languages,
+`terminology.ts`) → URL dedup (unique index) → registered-domain duplicate.
+
+## Candidate state machine (§5.3)
+
+`discovered → queued → assessing → approved → registered → active → monitored`
+with alternatives `duplicate | rejected | restricted | blocked |
+needs_review | temporarily_unavailable | disabled`. Rejected candidates are
+**not** re-considered every cycle: reassessment waits for
+`reassessRejectedDays` (14 d default) or a material evidence change (a
+tier-1 referral reopens a rejected URL). Transient failures retry after
+`retryUnavailableHours` (24 h).
+
+## Trust assessment + auto-onboarding (§6)
+
+`assess.ts` scores evidence signals: country-controlled domain suffixes
+(~40 entries: `.ac.uk`, `.go.jp`, `.edu.cn`, …), JSON-LD identity
+(`GovernmentOrganization`, `CollegeOrUniversity`), university-ness of the
+title, international-org list, referring-source tier corroboration,
+content relevance, thin-content penalization. Policy (KV-configurable,
+`DEFAULT_POLICY` in `stats.ts`): authority ≥ 0.6 **and** confidence ≥ 0.5 →
+**auto-register** (source `auto.<domain>`, adapter by category,
+`allowedDomains` envelope, first crawl enqueued — no redeploy, §6.4);
+0.4–0.6 → restricted/needs_review; robots policy error → blocked; spam →
+rejected. Registration budget: 5 per batch (flood guard).
+
+## Self-expanding extraction (§7)
+
+When generic extraction yields nothing for an eligible portal source, the
+**parsers** maintenance stage (every 6 h, ≤1 generation/cycle):
+1. generates a **declarative selector config** from a sample
+   (`generateListingConfig` / `generateDetailConfig`; LLM assist is
+   optional, daily-budget-capped, schema-validated, cache-keyed by sample
+   hash — and there is NO executable-code path at all),
+2. runs acceptance on the sample (≥1 item), stores it as `testing`,
+3. promotes to `active` after two passing re-tests (bumps
+   `PipelineSource.configVersion`; the portal adapter then prefers the
+   config over heuristics),
+4. **drift detection** (`detectDrift`: zero-drop, >50% count-drop) demotes
+   to `testing` and stops publication from the suspect config —
+   last-known-good data is never touched — with bounded repair and manual
+   **rollback** via `/api/pipeline/parser-configs`.
+
+Configs are validated by zod + a selector whitelist (tags, classes, ids,
+attributes, descendant/child combinators — no pseudo-selectors, no code)
+and executed by a hand-written mini-DOM matcher, never eval/querySelector.
+
+## Operations
+
+- **Cycles** (KV-gated scheduler branches): assess every 10 min, channels
+  every 30 min, coverage + parsers every 6 h.
+- **Saturation**: per-channel counters and per-search-template rolling
+  yield live in the `discovery:stats` KV row; a template with 3 consecutive
+  empty runs is skipped except every 4th attempt (exploration never stops,
+  §5.4).
+- **Coverage** (`discovery:coverage` KV): countries ranked by university
+  count with zero scholarships drive search queries (§16.2); surfaced in
+  the Data Hub.
+- **Admin** (counselor/admin roles): `/api/pipeline/candidates`
+  (GET list+counts, POST `approve|reject|register|disable|reopen` — every
+  action audit-trailed into `reviewNote`), `/api/pipeline/parser-configs`
+  (POST `promote|retire|rollback|reject`). The Data Hub **Discovery** tab
+  renders the funnel (explicit zeros), channel yield, coverage gaps,
+  candidate review table and parser-config lifecycle.
+- **Supervision-cron pattern**: `bun scripts/pipeline-worker.ts` runs the
+  continuous loop; on platforms without persistent processes run
+  `bun scripts/pipeline/supervisor-pass.mjs` from a scheduler (one
+  schedulerTick + one bounded runOnce per invocation) — the durable queue
+  makes both equivalent.
+
+## Live run evidence (2026-10-19, bounded batch)
+
+- 3 sources auto-registered from the directory channel, all classified
+  `gov-authority` tier-1 with 3 evidence signals each:
+  `auto.gov.tr` (Türkiye Scholarships), `auto.go.jp` (Study in Japan/MEXT),
+  `auto.state.gov` (EducationUSA).
+- 15 search-channel candidates from 2 gap-driven queries (14 new domains).
+- Verdicts: 1 duplicate (mext.go.jp covered by auto.go.jp), 3 **blocked**
+  (britishcouncil.org, study.eu, oecd.org — robots disallow, no bypass),
+  4 needs_review (e.g. stipendiumhungaricum.hu, fundingusstudy.org —
+  authority in review band), 4 temporarily_unavailable (404/429/fetch —
+  retries scheduled).
+- Universities 68 → 3,960 during the same window (OpenAlex/ROR walks),
+  FieldProvenance 0 → 18,332; scholarship extraction from the newly
+  registered sources continues on their scheduled cycles.

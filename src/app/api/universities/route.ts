@@ -19,8 +19,41 @@ export async function GET(req: NextRequest) {
     // Pipeline block (additive, R23): field-level evidence + verification state.
     // pre-pipeline rows get state "unprocessed" and an empty provenance list —
     // the UI renders "no machine evidence yet", never a fabricated source.
-    const pipeline = await provenanceBlock("university", uni.id, uni.pipelineState, uni.completenessScore);
-    return Response.json({ university: serializeUniversity(uni), scholarships: uni.scholarships, pipeline });
+    const [pipeline, programmes] = await Promise.all([
+      provenanceBlock("university", uni.id, uni.pipelineState, uni.completenessScore),
+      // Programmes (additive, Task 24-b): per-university academic catalogue
+      // published by the discovery pipeline. Name-asc, capped at 50 — the UI
+      // renders honest empty states when nothing is on record yet.
+      db.programme.findMany({
+        where: { universityId: uni.id },
+        orderBy: { name: "asc" },
+        take: 50,
+      }),
+    ]);
+    return Response.json({
+      university: serializeUniversity(uni),
+      scholarships: uni.scholarships,
+      pipeline,
+      programmes: programmes.map((p) => ({
+        id: p.id,
+        universityId: p.universityId,
+        name: p.name,
+        level: p.level,
+        field: p.field,
+        language: p.language,
+        durationMonths: p.durationMonths,
+        tuitionIntl: p.tuitionIntl,
+        currency: p.currency,
+        tuitionRaw: p.tuitionRaw,
+        applicationUrl: p.applicationUrl,
+        deadlines: parse<{ intake: string; date: string; note: string }[]>(p.deadlines, []),
+        sourceKey: p.sourceKey,
+        sourceUrl: p.sourceUrl,
+        pipelineState: p.pipelineState,
+        firstSeenAt: p.firstSeenAt,
+        lastVerifiedAt: p.lastVerifiedAt,
+      })),
+    });
   }
 
   const q = (sp.get("q") ?? "").trim().toLowerCase();

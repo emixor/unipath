@@ -144,3 +144,74 @@ was permitted or performed to close the gap.
 | UI visibility | ✅ | browser QA: Atlas pagination/badges, detail provenance panels, Data Hub |
 | Tests + data-quality gates | ✅ | 217/217; quality.mjs all-zero violations |
 | Docs | ✅ | AUDIT.md, PIPELINE.md (this set), .env.example, worklog, PATCHLOG |
+
+---
+
+# Addendum — Autonomous Source Discovery (SCRAPER_UPDATE_TASK)
+
+## What was built (verified, not planned)
+
+1. **Data model** (additive migration): `DiscoveryCandidate` (persistent
+   discovery graph, full state machine + authority evidence + error history),
+   `ParserConfig` (versioned declarative extractor configs with lifecycle),
+   `Programme` (per-university academic programmes), `PipelineSource` +
+   `authority | discoveryOrigin | allowedDomains | configVersion`.
+2. **Discovery engine**: 7 channels (link, sitemap, feed, directory, search,
+   entity, domain-expansion) + multilingual terminology registry
+   (13 concepts × ~30 languages incl. CJK/RTL) + saturation stats + coverage
+   gaps + pluggable search provider (z-ai web_search; `none` = functional
+   without any vendor).
+3. **Trust assessment**: evidence-based authority classification with
+   configurable auto-registration policy; registration budget; audit trail
+   on every candidate.
+4. **Adaptive extraction**: declarative parser configs (zod-validated,
+   selector whitelist, mini-DOM matcher — no executable code path), heuristic
+   + optional budget-capped LLM generation, two-test promotion, drift
+   detection with demotion + bounded repair + rollback.
+5. **Engine integration**: discovery runs as a real adapter on the queue
+   (leases/DLQ/kill-switch apply); scheduler cycles assess 10 min / channels
+   30 min / coverage+parsers 6 h; programmes publish through a mini-gate.
+6. **Product integration**: `/api/pipeline/candidates` + `/api/pipeline/parser-configs`
+   (role-gated, audit-trailed), `/api/pipeline/status` discovery block,
+   Data Hub **Discovery** tab (funnel with explicit zeros, channel yield,
+   coverage gaps, candidate review with actions, parser lifecycle), and a
+   **Programmes** section on university detail (honest empty state).
+7. **Tests**: `tests/pipeline-discovery.test.ts` — 49 tests (terminology,
+   suffix classification, parser validation/execution/generation/drift,
+   generic extractors, every channel, assessment verdicts, auto-registration,
+   saturation/LLM budget, coverage, engine-level cycles, drift demotion,
+   programme gate). Full suite: **281 pass / 0 fail**; `tsc` 0 errors;
+   eslint 0/0.
+
+## Live evidence (bounded run, 2026-10-19)
+
+- Auto-registered: `auto.gov.tr`, `auto.go.jp`, `auto.state.gov` — each
+  `gov-authority`/tier-1 with 3 recorded signals (official suffix, curated
+  directory origin, content relevance).
+- Channels: directory 15 candidates/3 accepted; search 15 candidates/14 new
+  domains/2 queries; entity 15; link/sitemap/feed/domain-expansion ran
+  bounded (honest zeros where pages were JS-walled).
+- Policy working as specified: robots-blocked sites (britishcouncil.org,
+  study.eu, oecd.org) **blocked** with no bypass; weak-evidence candidates
+  (stipendiumhungaricum.hu, sbfi.admin.ch, esteri.it, fundingusstudy.org)
+  **needs_review** awaiting an administrator; transient failures
+  (iccr.gov.in fetch fail, NZ 429) **temporarily_unavailable** with retries.
+- Same window: universities 68 → 3,960, provenance rows → 18,332
+  (OpenAlex/ROR bulk walks), scholarship count unchanged (20) — the newly
+  registered sources' first crawls are queued on their normal cycles.
+
+## Known limitations (honest)
+
+- The directory catalogue is curated (16 official agencies); it is a seed
+  for assessment, not a trust shortcut.
+- Parser-config generation needs a real repeated-structure listing page;
+  JS-only portals still honestly yield zero.
+- LLM-assisted generation requires the z-ai SDK runtime and is capped by
+  `PIPELINE_LLM_DAILY_BUDGET` (default 40 calls/day); the heuristic path
+  works without it.
+- `domainOf` uses the codebase's registrable-domain approximation, so
+  `*.go.jp` collapses to one registrable domain (`go.jp`) — correct for
+  government coverage, coarser than a public-suffix list.
+- The sandbox reaps background processes between sessions; in production run
+  the worker under a real supervisor (systemd/Docker restart policy) or the
+  documented supervision-cron pattern.

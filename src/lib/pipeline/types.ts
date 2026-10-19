@@ -11,6 +11,7 @@
  *  - RELIABILITY: queue is durable; retries bounded; failures isolated.
  *  - IDEMPOTENCE: re-running identical input must not duplicate anything.
  */
+import type { PrismaClient } from "@prisma/client";
 
 export type EntityType = "university" | "scholarship";
 export type Tier = 1 | 2 | 3;
@@ -120,6 +121,8 @@ export interface AdapterOutput {
   nextPayload?: Record<string, unknown> | null;
   done?: boolean;               // discovery exhausted (no more pages)
   metrics?: Record<string, number>;
+  /** Programmes bound to a known university (publishProgramme path). */
+  programmes?: { universitySlug: string; universityId?: string; programmes: ProgrammeExtract[] }[];
 }
 
 /** The job a worker hands to an adapter. */
@@ -131,7 +134,19 @@ export interface JobSpec {
   payload: Record<string, unknown>;
 }
 
-/** Context passed into adapters — fetch is the ONLY way out to the network. */
+/** Programme row extracted from a source (published via publishProgramme). */
+export interface ProgrammeExtract {
+  name: string;
+  level: string;
+  field: string;
+  language: string;
+  applicationUrl: string;
+  tuitionRaw: string;
+}
+
+/** Context passed into adapters — fetch is the ONLY way out to the network.
+ *  db is provided for the discovery adapter (candidates/assessments live in
+ *  the DB, not in records); extraction adapters must not write directly. */
 export interface AdapterContext {
   sourceKey: string;
   now: Date;
@@ -139,6 +154,10 @@ export interface AdapterContext {
    *  source's rate limits. Throws FetchError with .errorClass on failure. */
   fetch(url: string, init?: { accept?: string; maxBytes?: number }): Promise<FetchResult>;
   log(level: "info" | "warn" | "error", msg: string): void;
+  db: PrismaClient;
+  /** Active declarative parser config for this source (when configVersion>0).
+   *  Generic adapters use it before falling back to heuristics. */
+  parserConfig?: { id: string; pageType: string; data: unknown } | null;
 }
 
 export interface FetchResult {

@@ -10,10 +10,19 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  candidateStatusCls, funnelChips, orderedChannels,
+  parserConfigActions, parserConfigStatusCls,
+  CANDIDATE_STATUSES, type ParserAction,
+} from "@/lib/pipeline/discovery-ui";
 import { cn } from "@/lib/utils";
 import {
   Database, Activity, Play, RefreshCw, RotateCcw, HeartPulse, Crown,
   Layers, ListChecks, Inbox, FlaskConical,
+  Radar, BarChart3, Globe2, ClipboardList, Braces, ChevronDown,
 } from "lucide-react";
 
 /**
@@ -37,6 +46,32 @@ type RunRow = {
 };
 type ObsRow = { entityType: string; name: string; status: string; sourceKey: string; updatedAt: string };
 type Counts = { total: number; machineVerified: number; provisional: number; needsReview: number; unprocessed: number };
+/** KV "discovery:stats" payload — per-channel counters written by the engine. */
+type DiscoveryStats = {
+  channels: Record<string, { candidates: number; newDomains: number; accepted: number; queries: number; lastRunAt: string | null }>;
+  templates: Record<string, { runs: number; yield: number; lastResult: string | null }>;
+  updatedAt: string | null;
+};
+/** KV "discovery:coverage" payload — where the dataset has gaps. */
+type DiscoveryCoverage = {
+  computedAt: string;
+  countries: { country: string; universities: number; scholarships: number }[];
+  gapCountries: string[];
+  unlinkedUniversities: number;
+  totalUniversities: number;
+  totalScholarships: number;
+};
+type ParserConfigRow = {
+  id: string; sourceKey: string; domain: string; pageType: string; version: number;
+  status: string; generator: string; testsPassed: number; testsFailed: number;
+  recordCount: number; driftCount: number; lastDriftAt: string | null; updatedAt: string;
+};
+type CandidateRow = {
+  id: string; url: string; domain: string; category: string; status: string;
+  origin: string; method: string; score: number; authorityScore: number; confidence: number;
+  entityHint: string; lastResult: string; lastError: string; attempts: number;
+  registeredSourceKey: string; updatedAt: string;
+};
 type Status = {
   workerHeartbeat: { at: string; processed?: number } | null;
   leader: { workerId: string; until: string } | null;
@@ -47,6 +82,14 @@ type Status = {
   recentObservations: ObsRow[];
   quarantined: number;
   dead: number;
+  /** Task 24-b: autonomous discovery engine block (optional for older payloads). */
+  discovery?: {
+    candidates: Record<string, number>;
+    byOrigin: Record<string, number>;
+    stats: DiscoveryStats | null;
+    coverage: DiscoveryCoverage | null;
+    parserConfigs: ParserConfigRow[];
+  };
 };
 
 const HEALTH_DOT: Record<string, string> = {
@@ -70,6 +113,22 @@ const QUEUE_CHIPS: { key: string; label: string; cls: string }[] = [
   { key: "running", label: "Running", cls: "bg-primary/10 text-primary" },
   { key: "dead", label: "Dead (DLQ)", cls: "bg-destructive/10 text-destructive" },
 ];
+
+/** Row actions for one candidate — the candidates route enforces the same five. */
+const CANDIDATE_ACTIONS: { action: string; label: string; ok: string }[] = [
+  { action: "register", label: "Register", ok: "Candidate registered" },
+  { action: "approve", label: "Approve", ok: "Candidate approved" },
+  { action: "reject", label: "Reject", ok: "Candidate rejected" },
+  { action: "disable", label: "Disable", ok: "Candidate disabled" },
+  { action: "reopen", label: "Reopen", ok: "Candidate reopened" },
+];
+
+const PARSER_ACTION_META: Record<ParserAction, { label: string; ok: string }> = {
+  promote: { label: "Promote", ok: "Parser config promoted" },
+  retire: { label: "Retire", ok: "Parser config retired" },
+  rollback: { label: "Rollback", ok: "Parser config rolled back" },
+  reject: { label: "Reject", ok: "Parser config rejected" },
+};
 
 /** Small stacked bar for coverage states. Explicit empty state at 0 total. */
 function CoverageBar({ counts }: { counts: Counts }) {
@@ -104,6 +163,8 @@ export function DataHub() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [kind, setKind] = useState<string>("full");
+  // Task 24-b: internal section switch — the existing control room stays under "Pipeline".
+  const [tab, setTab] = useState<"pipeline" | "discovery">("pipeline");
   const canOperate = user?.role === "admin" || user?.role === "counselor";
   const mountedRef = useRef(true);
 
@@ -172,6 +233,28 @@ export function DataHub() {
       <PageBanner kicker="Pipeline" title="Data Hub"
         lede="Continuous university & scholarship discovery, extraction and field-level provenance — with the queue, sources and evidence out in the open." />
 
+      {/* ——— Section switch (Task 24-b): Pipeline / Discovery ——— */}
+      <div className="mb-5 inline-flex max-w-full items-center rounded-lg bg-muted p-[3px]" role="tablist" aria-label="Data Hub sections">
+        {([
+          { id: "pipeline", label: "Pipeline", icon: Layers },
+          { id: "discovery", label: "Discovery", icon: Radar },
+        ] as const).map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button key={t.id} role="tab" aria-selected={active} onClick={() => setTab(t.id)}
+              className={cn(
+                "inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-4 text-sm font-medium transition-[color,box-shadow] sm:flex-none",
+                active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}>
+              <Icon size={14} aria-hidden="true" /> {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "pipeline" && (
+      <>
       {/* ——— Worker + leader heartbeat ——— */}
       <Card className="mb-5">
         <CardHeader className="pb-2">
@@ -199,6 +282,9 @@ export function DataHub() {
         </CardContent>
       </Card>
 
+      </>
+      )}
+
       {error && (
         <Card className="mb-5 border-destructive/40">
           <CardContent className="py-4 flex items-center justify-between gap-3">
@@ -210,7 +296,7 @@ export function DataHub() {
 
       {!status && !error && <SkeletonList rows={6} />}
 
-      {status && (
+      {status && tab === "pipeline" && (
         <>
           {/* ——— Queue stats ——— */}
           <Card className="mb-5">
@@ -261,7 +347,7 @@ export function DataHub() {
             </CardContent>
           </Card>
 
-          <div className="grid gap-5 lg:grid-cols-2 mb-5">
+          <div className="grid gap-5 lg:grid-cols-2 mb-5 [&>*]:min-w-0">
             {/* ——— Coverage ——— */}
             <Card>
               <CardHeader className="pb-2">
@@ -408,6 +494,382 @@ export function DataHub() {
           </Card>
         </>
       )}
+
+      {status && tab === "discovery" && (
+        <DiscoverySection status={status} canOperate={canOperate} onStatusChanged={load} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Discovery tab (Task 24-b) — the autonomous discovery engine, out in the open:
+ * candidate funnel with explicit zeros, per-channel yield, coverage gaps,
+ * the interactive candidate review table and the parser-config lifecycle.
+ * Every empty state is honest; every number comes from the API, never guessed.
+ */
+function DiscoverySection({ status, canOperate, onStatusChanged }: {
+  status: Status;
+  canOperate: boolean;
+  onStatusChanged: () => Promise<void>;
+}) {
+  const { toast } = useApp();
+  const discovery = status.discovery;
+  const [candidates, setCandidates] = useState<CandidateRow[] | null>(null);
+  const [candErr, setCandErr] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [busy, setBusy] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  const loadCandidates = useCallback(async (filter: string) => {
+    try {
+      const qs = filter && filter !== "all" ? `&status=${encodeURIComponent(filter)}` : "";
+      const r = await api<{ candidates: CandidateRow[] }>(`/api/pipeline/candidates?take=50${qs}`);
+      if (!mountedRef.current) return;
+      setCandidates(r.candidates);
+      setCandErr(null);
+    } catch (e: any) {
+      if (!mountedRef.current) return;
+      setCandidates(null);
+      setCandErr(e?.message || "Failed to load candidates");
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    // Deferred to a task: the fetcher is an external-system sync, not render work.
+    const t = setTimeout(() => loadCandidates(statusFilter), 0);
+    return () => { mountedRef.current = false; clearTimeout(t); };
+  }, [loadCandidates, statusFilter]);
+
+  const candidateAction = (c: CandidateRow, a: { action: string; label: string; ok: string }) => {
+    if (busy) return;
+    setBusy(`cand:${c.id}`);
+    api<{ ok?: boolean; status?: string }>("/api/pipeline/candidates", { method: "POST", body: { id: c.id, action: a.action } })
+      .then(async (r) => {
+        toast({
+          title: a.ok,
+          body: r?.status && r.status !== a.action ? `${c.domain} → ${r.status}` : c.domain,
+          variant: "success",
+        });
+        await Promise.all([loadCandidates(statusFilter), onStatusChanged()]);
+      })
+      .catch((e: any) => toast({ title: "Action failed", body: e?.message ?? "Try again in a moment.", variant: "error" }))
+      .finally(() => { if (mountedRef.current) setBusy(null); });
+  };
+
+  const parserAction = (cfg: ParserConfigRow, action: ParserAction) => {
+    if (busy) return;
+    setBusy(`cfg:${cfg.id}`);
+    api("/api/pipeline/parser-configs", { method: "POST", body: { id: cfg.id, action } })
+      .then(async () => {
+        toast({
+          title: PARSER_ACTION_META[action].ok,
+          body: `${cfg.sourceKey} · ${cfg.pageType} v${cfg.version}`,
+          variant: "success",
+        });
+        await onStatusChanged(); // parser configs ride in the status payload
+      })
+      .catch((e: any) => toast({ title: "Action failed", body: e?.message ?? "Try again in a moment.", variant: "error" }))
+      .finally(() => { if (mountedRef.current) setBusy(null); });
+  };
+
+  const funnel = funnelChips(discovery?.candidates);
+  const funnelTotal = funnel.reduce((n, c) => n + c.count, 0);
+  const origins = Object.entries(discovery?.byOrigin ?? {}).sort((a, b) => b[1] - a[1]);
+  const stats = discovery?.stats ?? null;
+  const channels = orderedChannels(stats?.channels);
+  const coverage = discovery?.coverage ?? null;
+  const parserConfigs = discovery?.parserConfigs ?? [];
+
+  return (
+    <div className="animate-fadein">
+      {/* ——— Candidate funnel ——— */}
+      <Card className="mb-5">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base"><Radar size={16} className="text-accent" /> Candidate funnel</CardTitle>
+          <CardDescription>Every URL the discovery engine has surfaced, by state — explicit zeros included.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap items-center gap-2">
+            {funnel.map((chip) => (
+              <Badge key={chip.status} className={cn("text-xs font-medium", candidateStatusCls(chip.status))}>
+                {chip.status}: {chip.count}
+              </Badge>
+            ))}
+          </div>
+          {funnelTotal === 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">No candidates yet — the engine hasn&apos;t discovered anything worth recording.</p>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t hairline pt-3">
+            <span className="text-xs text-muted-foreground mr-1">By origin:</span>
+            {origins.length === 0 ? (
+              <span className="text-xs text-muted-foreground">no origins recorded yet</span>
+            ) : origins.map(([origin, n]) => (
+              <Badge key={origin} variant="outline" className="text-[10px] tabular-nums">{origin}: {n}</Badge>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2 mb-5 [&>*]:min-w-0">
+        {/* ——— Channel yield ——— */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-base"><BarChart3 size={16} className="text-primary" /> Channel yield</CardTitle>
+            <CardDescription>Per-channel discovery counters from the engine&apos;s latest stats snapshot.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!stats ? (
+              <p className="text-xs text-muted-foreground">No discovery stats yet — the engine has not run.</p>
+            ) : channels.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No channel activity recorded yet — nothing to report.</p>
+            ) : (
+              <div className="max-h-96 overflow-y-auto grabbing-scroll">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Channel</TableHead>
+                      <TableHead className="text-right">Cands</TableHead>
+                      <TableHead className="text-right">New domains</TableHead>
+                      <TableHead className="text-right">Accepted</TableHead>
+                      <TableHead className="text-right hidden sm:table-cell">Queries</TableHead>
+                      <TableHead className="text-right">Last run</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {channels.map((ch) => {
+                      const s = stats.channels[ch] ?? { candidates: 0, newDomains: 0, accepted: 0, queries: 0, lastRunAt: null };
+                      return (
+                        <TableRow key={ch}>
+                          <TableCell className="text-xs font-medium">{ch}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs">{s.candidates}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs">{s.newDomains}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs">{s.accepted}</TableCell>
+                          <TableCell className="text-right tabular-nums text-xs hidden sm:table-cell">{s.queries}</TableCell>
+                          <TableCell className="text-right text-xs text-muted-foreground whitespace-nowrap">{s.lastRunAt ? timeAgo(s.lastRunAt) : "never"}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* ——— Coverage gaps ——— */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-base"><Globe2 size={16} className="text-primary" /> Coverage gaps</CardTitle>
+            <CardDescription>Where discovery should hunt next — computed by the coverage job.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!coverage ? (
+              <p className="text-xs text-muted-foreground">Coverage not computed yet.</p>
+            ) : (
+              <div className="space-y-3">
+                <div className="space-y-1.5 text-sm">
+                  <div className="flex justify-between gap-4"><span className="text-muted-foreground">Universities on record</span><strong className="tabular-nums">{coverage.totalUniversities}</strong></div>
+                  <div className="flex justify-between gap-4"><span className="text-muted-foreground">Scholarships on record</span><strong className="tabular-nums">{coverage.totalScholarships}</strong></div>
+                  <div className="flex justify-between gap-4"><span className="text-muted-foreground">Universities with no linked scholarship</span><strong className="tabular-nums">{coverage.unlinkedUniversities}</strong></div>
+                </div>
+                <div>
+                  <div className="text-xs font-medium mb-1.5">Gap countries (worst first)</div>
+                  {coverage.gapCountries.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No gaps — every country with universities has scholarship coverage.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto grabbing-scroll">
+                      {coverage.gapCountries.map((c) => (
+                        <Badge key={c} variant="outline" className="text-[10px]">{c}</Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground">Computed {timeAgo(coverage.computedAt)}.</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* ——— Candidate review ——— */}
+      <Card className="mb-5">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base"><ClipboardList size={16} className="text-accent" /> Candidate review</CardTitle>
+          <CardDescription>Latest 50 candidates. {canOperate
+            ? "Register runs the same assessor as the engine, then onboards the source."
+            : "Review actions need the counselor or admin role."}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="mb-3 flex flex-wrap items-center gap-2.5">
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[210px] min-h-[44px]" aria-label="Filter candidates by status"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {CANDIDATE_STATUSES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button size="sm" variant="outline" className="min-h-[44px]" onClick={() => loadCandidates(statusFilter)}>
+              <RefreshCw size={13} className="mr-1.5" /> Refresh
+            </Button>
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">{candidates ? `${candidates.length} shown · take 50` : ""}</span>
+          </div>
+
+          {candErr && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 px-3 py-2">
+              <span className="text-sm text-destructive">{candErr}</span>
+              <Button size="sm" variant="outline" onClick={() => loadCandidates(statusFilter)}>Retry</Button>
+            </div>
+          )}
+
+          {!candidates && !candErr && (
+            <div className="space-y-2" role="status" aria-label="Loading candidates">
+              {[0, 1, 2].map((i) => <div key={i} className="h-9 rounded-lg bg-secondary/50 animate-pulse-soft" />)}
+            </div>
+          )}
+
+          {candidates && candidates.length === 0 && (
+            <p className="text-xs text-muted-foreground">No candidates match this filter yet — the funnel above shows the full picture.</p>
+          )}
+
+          {candidates && candidates.length > 0 && (
+            <div className="max-h-96 overflow-y-auto grabbing-scroll">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>URL</TableHead>
+                    <TableHead className="hidden md:table-cell">Domain</TableHead>
+                    <TableHead className="hidden md:table-cell">Category</TableHead>
+                    <TableHead className="hidden lg:table-cell">Origin</TableHead>
+                    <TableHead className="hidden md:table-cell text-right" title="relevance score / authority / confidence (0–1)">Score / auth / conf</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="hidden lg:table-cell">Last result</TableHead>
+                    {canOperate && <TableHead className="text-right">Actions</TableHead>}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {candidates.map((c) => (
+                    <TableRow key={c.id}>
+                      <TableCell className="max-w-[180px] sm:max-w-[280px]">
+                        <a href={c.url} target="_blank" rel="noreferrer noopener" title={c.url}
+                          className="block truncate text-xs underline underline-offset-2 hover:text-foreground">
+                          {c.url}
+                        </a>
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell text-xs">{c.domain}</TableCell>
+                      <TableCell className="hidden md:table-cell text-xs">{c.category}</TableCell>
+                      <TableCell className="hidden lg:table-cell text-xs">{c.origin}</TableCell>
+                      <TableCell className="hidden md:table-cell text-right text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">
+                        {Number(c.score ?? 0).toFixed(1)} / {Number(c.authorityScore ?? 0).toFixed(2)} / {Number(c.confidence ?? 0).toFixed(2)}
+                      </TableCell>
+                      <TableCell><Badge className={cn("text-[10px]", candidateStatusCls(c.status))}>{c.status}</Badge></TableCell>
+                      <TableCell className="hidden lg:table-cell max-w-[200px]">
+                        <div className="truncate text-xs text-muted-foreground" title={c.lastError ? `Last error: ${c.lastError}` : c.lastResult}>
+                          {c.lastResult || "—"}
+                        </div>
+                      </TableCell>
+                      {canOperate && (
+                        <TableCell className="text-right">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="outline" size="sm" className="min-h-[44px] min-w-[44px] gap-1 px-3"
+                                disabled={busy === `cand:${c.id}`}
+                                aria-label={`Actions for candidate ${c.domain}`}>
+                                {busy === `cand:${c.id}` ? "…" : <>Actions <ChevronDown size={12} aria-hidden="true" /></>}
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {CANDIDATE_ACTIONS.map((a) => (
+                                <DropdownMenuItem key={a.action} onClick={() => candidateAction(c, a)}>{a.label}</DropdownMenuItem>
+                              ))}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ——— Parser configs ——— */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base"><Braces size={15} className="text-accent" /> Parser configs</CardTitle>
+          <CardDescription>Versioned declarative selectors — the portal adapter runs the active config before heuristic fallback.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {parserConfigs.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No parser configs yet — generated parsers appear after the engine studies listing pages.</p>
+          ) : (
+            <div className="max-h-96 overflow-y-auto grabbing-scroll">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Source</TableHead>
+                    <TableHead>Page type</TableHead>
+                    <TableHead>Ver</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="hidden md:table-cell">Generator</TableHead>
+                    <TableHead className="text-right" title="acceptance tests passed / failed">Tests ✓ / ✗</TableHead>
+                    <TableHead className="text-right hidden sm:table-cell">Records</TableHead>
+                    <TableHead className="text-right hidden sm:table-cell">Drift</TableHead>
+                    <TableHead className="hidden lg:table-cell">Last drift</TableHead>
+                    {canOperate && <TableHead className="text-right">Actions</TableHead>}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {parserConfigs.map((cfg) => {
+                    const actions = canOperate ? parserConfigActions(cfg.status) : [];
+                    return (
+                      <TableRow key={cfg.id}>
+                        <TableCell className="max-w-[170px]">
+                          <div className="truncate text-xs font-medium" title={cfg.sourceKey}>{cfg.sourceKey}</div>
+                          <code className="text-[10px] text-muted-foreground">{cfg.domain}</code>
+                        </TableCell>
+                        <TableCell className="text-xs">{cfg.pageType}</TableCell>
+                        <TableCell><Badge variant="outline" className="text-[10px]">v{cfg.version}</Badge></TableCell>
+                        <TableCell><Badge className={cn("text-[10px]", parserConfigStatusCls(cfg.status))}>{cfg.status}</Badge></TableCell>
+                        <TableCell className="hidden md:table-cell text-xs text-muted-foreground">{cfg.generator || "—"}</TableCell>
+                        <TableCell className="text-right tabular-nums text-xs">{cfg.testsPassed} / {cfg.testsFailed}</TableCell>
+                        <TableCell className="text-right tabular-nums text-xs hidden sm:table-cell">{cfg.recordCount}</TableCell>
+                        <TableCell className="text-right tabular-nums text-xs hidden sm:table-cell">{cfg.driftCount}</TableCell>
+                        <TableCell className="hidden lg:table-cell text-xs text-muted-foreground whitespace-nowrap">{cfg.lastDriftAt ? timeAgo(cfg.lastDriftAt) : "never"}</TableCell>
+                        {canOperate && (
+                          <TableCell className="text-right">
+                            {actions.length === 0 ? (
+                              <span className="text-xs text-muted-foreground" title={`No lifecycle actions for status "${cfg.status}"`}>—</span>
+                            ) : (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="outline" size="sm" className="min-h-[44px] min-w-[44px] gap-1 px-3"
+                                    disabled={busy === `cfg:${cfg.id}`}
+                                    aria-label={`Actions for ${cfg.sourceKey} ${cfg.pageType} v${cfg.version}`}>
+                                    {busy === `cfg:${cfg.id}` ? "…" : <>Actions <ChevronDown size={12} aria-hidden="true" /></>}
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  {actions.map((a) => (
+                                    <DropdownMenuItem key={a} onClick={() => parserAction(cfg, a)}>{PARSER_ACTION_META[a].label}</DropdownMenuItem>
+                                  ))}
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

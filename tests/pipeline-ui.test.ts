@@ -26,6 +26,17 @@ import {
   type PipelineProvenanceRow,
 } from "../src/components/views/pipeline-provenance";
 import { COMPLETENESS_WEIGHTS } from "../src/lib/pipeline/types";
+import {
+  CANDIDATE_STATUSES,
+  candidateStatusCls,
+  funnelChips,
+  DISCOVERY_CHANNELS,
+  orderedChannels,
+  parserConfigStatusCls,
+  parserConfigActions,
+  programmeTuitionCopy,
+  programmeLevelCls,
+} from "../src/lib/pipeline/discovery-ui";
 
 const sumPercentages = (legend: string): number =>
   (legend.match(/(\d+)%/g) ?? []).reduce((acc, m) => acc + Number(m.slice(0, -1)), 0);
@@ -192,5 +203,127 @@ describe("stateBadgeMeta", () => {
       expect(m.label).toBe("Not yet pipeline-verified");
       expect(m.explainer).toBe("This record predates the evidence pipeline; facts below are as originally curated.");
     }
+  });
+});
+
+/**
+ * Task 24-b — Discovery UI honesty invariants (data-hub Discovery tab +
+ * university Programmes section). Pure-function tests, no jsdom, no db.
+ */
+describe("candidateStatusCls (discovery funnel badges)", () => {
+  it("covers every status in the funnel constant with a non-empty class", () => {
+    for (const s of CANDIDATE_STATUSES) {
+      expect(candidateStatusCls(s).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("groups states by severity exactly as the Data Hub spec maps them", () => {
+    // discovered/queued/assessing → secondary
+    for (const s of ["discovered", "queued", "assessing"]) expect(candidateStatusCls(s)).toContain("bg-secondary");
+    // approved/registered/active/monitored → primary tint
+    for (const s of ["approved", "registered", "active", "monitored"]) expect(candidateStatusCls(s)).toContain("bg-primary/10");
+    // needs_review/restricted/temporarily_unavailable → amber
+    for (const s of ["needs_review", "restricted", "temporarily_unavailable"]) expect(candidateStatusCls(s)).toContain("bg-amber-500/10");
+    // rejected/blocked/disabled → destructive tint
+    for (const s of ["rejected", "blocked", "disabled"]) expect(candidateStatusCls(s)).toContain("bg-destructive/10");
+    // duplicate → muted
+    expect(candidateStatusCls("duplicate")).toContain("bg-muted");
+  });
+
+  it("renders an unknown status with a visible neutral class (never dropped)", () => {
+    expect(candidateStatusCls("mystery_state").length).toBeGreaterThan(0);
+    expect(candidateStatusCls("mystery_state")).toContain("bg-secondary");
+  });
+});
+
+describe("funnelChips (explicit zeros)", () => {
+  it("renders an explicit 0 for every status missing from the counts map", () => {
+    const chips = funnelChips({ discovered: 12, rejected: 3 });
+    expect(chips.length).toBe(CANDIDATE_STATUSES.length);
+    const byStatus = Object.fromEntries(chips.map((c) => [c.status, c.count]));
+    expect(byStatus.discovered).toBe(12);
+    expect(byStatus.rejected).toBe(3);
+    expect(byStatus.queued).toBe(0);
+    expect(byStatus.disabled).toBe(0);
+    expect(chips.map((c) => c.status)).toEqual([...CANDIDATE_STATUSES]); // funnel order preserved
+  });
+
+  it("is defensive: null/undefined maps produce all-zero chips, never a gap", () => {
+    for (const chips of [funnelChips(null), funnelChips(undefined)]) {
+      expect(chips.length).toBe(CANDIDATE_STATUSES.length);
+      expect(chips.every((c) => c.count === 0)).toBe(true);
+    }
+  });
+});
+
+describe("orderedChannels (channel yield table)", () => {
+  it("lists present channels in canonical order and appends unknown ones", () => {
+    expect(orderedChannels({ search: {}, link: {}, feed: {} })).toEqual(["link", "feed", "search"]);
+    const mixed = orderedChannels({ zzz_future: {}, link: {} });
+    expect(mixed[0]).toBe("link");
+    expect(mixed).toContain("zzz_future");
+  });
+
+  it("is defensive against null/undefined and keeps DISCOVERY_CHANNELS complete", () => {
+    expect(orderedChannels(null)).toEqual([]);
+    expect(orderedChannels(undefined)).toEqual([]);
+    expect(DISCOVERY_CHANNELS).toEqual(["link", "sitemap", "feed", "directory", "search", "entity", "domain-expansion"]);
+  });
+});
+
+describe("parserConfigActions (lifecycle gate mirrors the API route)", () => {
+  it("candidate → promote + reject only", () => {
+    expect(parserConfigActions("candidate")).toEqual(["promote", "reject"]);
+  });
+
+  it("testing → all four actions", () => {
+    expect(parserConfigActions("testing")).toEqual(["promote", "retire", "rollback", "reject"]);
+  });
+
+  it("active → retire + rollback (no promote/reject on a live config)", () => {
+    expect(parserConfigActions("active")).toEqual(["retire", "rollback"]);
+  });
+
+  it("terminal states offer no actions and every lifecycle status has a badge class", () => {
+    for (const s of ["retired", "rolled_back", "rejected"]) expect(parserConfigActions(s)).toEqual([]);
+    for (const s of ["candidate", "testing", "active", "retired", "rolled_back", "rejected"]) {
+      expect(parserConfigStatusCls(s).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("programmeTuitionCopy (never a fabricated number)", () => {
+  it("published international tuition wins, formatted USD per year", () => {
+    const t = programmeTuitionCopy({ tuitionIntl: 24000, tuitionRaw: "" });
+    expect(t.muted).toBe(false);
+    expect(t.text).toBe("$24,000 / yr");
+  });
+
+  it("falls back to the raw string exactly as the source stated it", () => {
+    const t = programmeTuitionCopy({ tuitionIntl: 0, tuitionRaw: "€1.200 / Semester" });
+    expect(t.muted).toBe(false);
+    expect(t.text).toBe("€1.200 / Semester");
+  });
+
+  it("no data at all → explicit 'Not published' in muted copy, never a fake $0", () => {
+    for (const p of [
+      { tuitionIntl: 0, tuitionRaw: "" },
+      { tuitionIntl: 0, tuitionRaw: "   " },
+    ] as { tuitionIntl: number; tuitionRaw: string }[]) {
+      const t = programmeTuitionCopy(p);
+      expect(t.muted).toBe(true);
+      expect(t.text).toBe("Not published");
+      expect(/\d/.test(t.text)).toBe(false); // no digits — nothing invented
+    }
+  });
+});
+
+describe("programmeLevelCls (level badge, only rendered when level is non-empty)", () => {
+  it("tints known levels and gives unknown/empty levels a neutral chip class", () => {
+    expect(programmeLevelCls("bachelor")).toContain("bg-primary/10");
+    expect(programmeLevelCls("master")).toContain("bg-accent/10");
+    expect(programmeLevelCls("phd")).toContain("bg-purple-500/10");
+    expect(programmeLevelCls("other").length).toBeGreaterThan(0);
+    expect(programmeLevelCls("").length).toBeGreaterThan(0);
   });
 });

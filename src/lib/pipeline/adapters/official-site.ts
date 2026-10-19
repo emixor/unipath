@@ -1,14 +1,17 @@
 import { db } from "@/lib/db";
 import { normalizeName, safeText } from "../normalize";
-import { normalizeUrl } from "../url-policy";
+import { normalizeUrl, domainOf, sameRegistrableDomain } from "../url-policy";
 import { FetchError } from "../fetcher";
+import { extractScholarshipFromHtml, extractProgrammesFromJsonLd } from "../extract/generic";
 import type { Adapter, AdapterContext, AdapterOutput, FieldClaim } from "../types";
 
 /**
  * UniPath Data Pipeline — official-site adapter (Tier-1 verification).
  *
- * Payload { universityId }: fetch the university's OWN homepage and verify
- * identity. Outcomes, all honest:
+ * Two stages:
+ *
+ *  DEFAULT — payload { universityId }: fetch the university's OWN homepage and
+ *  verify identity. Outcomes, all honest:
  *   (a) 200 + HTML + <title>/og:site_name fuzzy-contains the normalized
  *       university name (or vice versa) → "website" claim, method "html",
  *       confidence "high", evidence = title tag text (≤300).
@@ -17,6 +20,11 @@ import type { Adapter, AdapterContext, AdapterOutput, FieldClaim } from "../type
  *   (c) 404/410/DNS-dead → metrics { dead: 1 }, NO claims, NO data changes —
  *       an inaccessible page must never delete existing data.
  *   (d) 403/anti-bot/robots-policy → metrics { blocked: 1 }.
+ *
+ *  "pages" — payload { stage: "pages", url }: a scholarship/financial-aid page
+ *  on a university's own domain (discovered by the entity/link channels).
+ *  Generic scholarship extraction with evidence; programmes from JSON-LD
+ *  Course nodes. Provider = the university's own name (never guessed).
  *
  * Claims carry entityKey "university:<id>"; the engine routes them to
  * writeProvenance with entityId = payload.universityId.
@@ -65,13 +73,38 @@ function metaContent(html: string, key: string): string {
   return safeText(/content\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "", 300);
 }
 
+/** Attribute a page URL to a known university via registrable domain. */
+async function universityForPage(url: string): Promise<{ id: string; slug: string; name: string } | null> {
+  const pageDomain = domainOf(url);
+  if (!pageDomain) return null;
+  const stem = pageDomain.split(".")[0] ?? "";
+  if (!stem || stem.length < 3) return null;
+  const candidates = await db.university.findMany({
+    where: { website: { contains: stem } },
+    select: { id: true, slug: true, name: true, website: true },
+    take: 20,
+  });
+  for (const c of candidates) {
+    const site = normalizeUrl(c.website);
+    if (site && sameRegistrableDomain(site, url)) return { id: c.id, slug: c.slug, name: c.name };
+  }
+  return null;
+}
+
 export const officialSiteAdapter: Adapter = {
   key: "official-site",
   describe(): string {
-    return "Verification pass over published universities' own websites — identity via title/JSON-LD; failures recorded honestly, never deleting data.";
+    return "Verification pass over published universities' own websites — identity via title/JSON-LD; plus scholarship/aid page extraction on their domains.";
   },
+
   async run(ctx: AdapterContext, job): Promise<AdapterOutput> {
     const metrics: Record<string, number> = {};
+
+    // ——— "pages" stage ———
+    if (String(job.payload.stage ?? "") === "pages" && typeof job.payload.url === "string") {
+      return runPages(ctx, job.payload.url);
+    }
+
     // Self-selecting batch mode: when the scheduler enqueues { batch: N }
     // without an explicit universityId, this job picks its own bounded work
     // (oldest-verified first, published universities only). Follow-up jobs
@@ -214,3 +247,47 @@ export const officialSiteAdapter: Adapter = {
     }
   },
 };
+
+/** Extract scholarship records + programmes from one page of a known
+ *  university's own site. Failures are honest metrics; nothing deletes data. */
+async function runPages(ctx: AdapterContext, rawUrl: string): Promise<AdapterOutput> {
+  const metrics: Record<string, number> = {};
+  const url = normalizeUrl(rawUrl);
+  if (!url) return { records: [], claims: [], done: true, metrics: { badUrl: 1 } };
+
+  const uniMatch = await universityForPage(url);
+  if (!uniMatch) {
+    metrics.noUniversityMatch = 1;
+    return { records: [], claims: [], done: true, metrics };
+  }
+
+  try {
+    const res = await ctx.fetch(url, { accept: "text/html" });
+    if (res.notModified) return { records: [], claims: [], done: true, metrics: { notModified: 1 } };
+    const isHtml = /text\/html|application\/xhtml/i.test(res.contentType || "");
+    if (!isHtml) return { records: [], claims: [], done: true, metrics: { notHtml: 1 } };
+
+    const { record, claims } = extractScholarshipFromHtml(res.body, url, uniMatch.name, ctx.now);
+    const programmes = extractProgrammesFromJsonLd(res.body, url, 12);
+    metrics.pagesFetched = 1;
+    metrics.scholarshipsExtracted = record ? 1 : 0;
+    metrics.programmesExtracted = programmes.length;
+    return {
+      records: record ? [record] : [],
+      claims,
+      done: true,
+      metrics,
+      ...(programmes.length
+        ? { programmes: [{ universitySlug: uniMatch.slug, programmes }] }
+        : {}),
+    };
+  } catch (e) {
+    if (e instanceof FetchError) {
+      if (e.status === 404 || e.status === 410 || e.errorClass === "permanent") metrics.dead = 1;
+      else if (e.status === 403 || e.status === 429 || e.errorClass === "policy") metrics.blocked = 1;
+      else metrics.error = 1;
+    } else metrics.error = 1;
+    ctx.log("warn", `official-site pages: ${url.slice(0, 80)} → ${Object.keys(metrics).join(",")}`);
+    return { records: [], claims: [], done: true, metrics };
+  }
+}

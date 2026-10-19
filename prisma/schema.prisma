@@ -203,6 +203,7 @@ model University {
   roommateProfiles RoommateProfile[]
   dataFlags        DataFlag[]
   reviews          Post[]
+  programmes       Programme[]
 }
 
 model Scholarship {
@@ -804,6 +805,12 @@ model PipelineSource {
   notes          String    @default("") // terms-of-use/attribution notes
   enabled        Boolean   @default(true)
   priority       Int       @default(50) // lower = scheduled sooner
+  // autonomous-discovery additions (spec PART V §9): provenance of the source
+  // itself + authority classification + explicit permitted-domain envelope.
+  authority      String    @default("unknown") // gov-authority | official-university | official-provider | intl-org | aggregator | other | unknown | untrusted
+  discoveryOrigin String   @default("seed") // seed | link | sitemap | feed | directory | search | entity | scholarship | domain-expansion | manual
+  allowedDomains String    @default("[]") // JSON string[] — the ONLY registrable domains this source may fetch
+  configVersion  Int       @default(0) // active ParserConfig version for this source (0 = generic extractors only)
   // health + dynamic ranking
   health         String    @default("unknown") // unknown | healthy | degraded | down | quarantined
   okCount        Int       @default(0)
@@ -817,6 +824,7 @@ model PipelineSource {
   updatedAt      DateTime  @updatedAt
   jobs           CrawlJob[]
   observations   PipelineObservation[]
+  parserConfigs  ParserConfig[]
 }
 
 /// One pipeline execution (manual trigger, scheduler tick batch, or boot resume).
@@ -932,3 +940,114 @@ model PipelineState {
   updatedAt DateTime @updatedAt
 }
 
+
+/// ————— Autonomous source discovery (SCRAPER_UPDATE_TASK spec) —————
+
+/// A node in the persistent discovery graph. Every URL the discovery engine
+/// considers lands here exactly once (unique url) with its origin, authority
+/// evidence and full lifecycle state. State machine (spec §5.3):
+///   discovered → queued → assessing → approved → registered → active → monitored
+/// alternative: duplicate | rejected | restricted | blocked | needs_review |
+///              temporarily_unavailable | disabled
+model DiscoveryCandidate {
+  id                  String    @id @default(cuid())
+  url                 String    @unique // normalized, SSRF-safe http(s) URL
+  domain              String    // registrable domain
+  category            String    @default("page") // university | scholarship | provider | directory | page
+  status              String    @default("discovered")
+  origin              String    // link | sitemap | feed | directory | search | entity | scholarship | domain-expansion | seed | manual
+  method              String    @default("") // channel implementation id, e.g. "link:official.sites"
+  originUrl           String    @default("") // referring page / query
+  originSourceKey     String    @default("") // registered source that produced it
+  originTier          Int       @default(0) // tier of the referring source (corroboration weight)
+  jobId               String    @default("") // originating job
+  // relevance
+  country             String    @default("")
+  language            String    @default("")
+  keywords            String    @default("[]") // JSON string[] — matched multilingual terms
+  score               Float     @default(0) // relevance score at discovery time
+  depth               Int       @default(0) // discovery depth from a registered source
+  // authority assessment
+  authorityScore      Float     @default(0) // 0..1 evidence-based
+  authoritySignals    String    @default("[]") // JSON [{signal, detail, weight}]
+  confidence          Float     @default(0) // 0..1 overall confidence
+  assessment          String    @default("{}") // JSON full AssessmentResult
+  entityHint          String    @default("") // university | scholarship | provider | unknown
+  linkedUniversitySlug String   @default("") // when the domain matches a known university
+  duplicateOfUrl      String    @default("") // alias/duplicate relationship
+  // lifecycle
+  attempts            Int       @default(0)
+  costMs              Int       @default(0) // accumulated assessment cost
+  lastError           String    @default("")
+  errorHistory        String    @default("[]") // JSON [{t, class, msg}] capped at 10
+  reassessAt          DateTime? // next assessment time
+  lastResult          String    @default("")
+  registeredSourceKey String    @default("") // PipelineSource.key once registered
+  reviewedBy          String    @default("") // admin manual override
+  reviewNote          String    @default("")
+  discoveredAt        DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([status, reassessAt])
+  @@index([domain])
+  @@index([origin, status])
+}
+
+/// Versioned declarative parser configuration — the self-expanding extractor.
+/// Configs are data (validated CSS selectors), never executable code.
+/// Lifecycle: candidate → testing → active → retired | rolled_back | rejected.
+/// Drift detection can demote an active config; rollback re-activates the
+/// previous version.
+model ParserConfig {
+  id          String    @id @default(cuid())
+  sourceKey   String
+  source      PipelineSource @relation(fields: [sourceKey], references: [key], onDelete: Cascade)
+  domain      String
+  pageType    String // scholarship-listing | scholarship-detail | university-profile | programme-listing
+  version     Int       @default(1)
+  status      String    @default("candidate") // candidate | testing | active | retired | rolled_back | rejected
+  config      String // JSON — validated declarative selector config
+  generator   String    @default("heuristic") // heuristic | llm-assisted
+  sampleHash  String    @default("") // content hash of the sample it was generated from
+  testsPassed Int       @default(0)
+  testsFailed Int       @default(0)
+  recordCount Int       @default(0) // records produced on the last regression run
+  notes       String    @default("")
+  driftCount  Int       @default(0) // consecutive drift events
+  lastDriftAt DateTime?
+  lastRunAt   DateTime?
+  activatedAt DateTime?
+  retiredAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([sourceKey, pageType, version])
+  @@index([sourceKey, status])
+}
+
+/// Academic programme offered by a university (spec §11). Rows exist only
+/// when a source published verifiable programme data — no invented fillers.
+model Programme {
+  id             String     @id @default(cuid())
+  universityId   String
+  university     University @relation(fields: [universityId], references: [id], onDelete: Cascade)
+  name           String
+  level          String     @default("") // bachelor | master | phd | other
+  field          String     @default("")
+  language       String     @default("")
+  durationMonths Int        @default(0) // 0 = not stated
+  tuitionIntl    Int        @default(0) // USD/yr, 0 = not published — never guessed
+  currency       String     @default("USD")
+  tuitionRaw     String     @default("") // exactly as the source stated it
+  applicationUrl String     @default("")
+  deadlines      String     @default("[]") // JSON [{intake, date, note}]
+  entityKey      String // dedup key within the university
+  sourceKey      String     @default("")
+  sourceUrl      String     @default("")
+  pipelineState  String     @default("provisional") // provisional | machine-verified | needs_review
+  firstSeenAt    DateTime   @default(now())
+  lastVerifiedAt DateTime   @default(now())
+
+  @@unique([universityId, entityKey])
+  @@index([universityId])
+}

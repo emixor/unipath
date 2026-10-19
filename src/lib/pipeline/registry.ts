@@ -215,6 +215,21 @@ export const SEED_SOURCES: SeedSource[] = [
     enabled: false,
     notes: "Unreachable from sandbox 2026-10-16.",
   },
+  {
+    key: "unipath.discovery",
+    name: "UniPath autonomous discovery engine",
+    domain: "unipath.internal",
+    tier: 2,
+    adapter: "discovery",
+    entryUrl: "",
+    license: "internal",
+    robotsState: "allowed",
+    rateMs: 0,
+    recrawlHours: 0, // dedicated scheduler branches own the cadence (KV-gated)
+    priority: 15, // ahead of bulk source crawls: discovery feeds everything else
+    notes:
+      "The discovery engine itself (SCRAPER_UPDATE_TASK spec §5): link/sitemap/feed/directory/search/entity/domain-expansion channels → DiscoveryCandidate → trust assessment → automatic source registration. Internal source: no external fetches happen under this key except assessment probes via the polite fetcher.",
+  },
 ];
 
 /**

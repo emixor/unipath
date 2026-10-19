@@ -1,6 +1,7 @@
 import { safeText, parseDeadline, parseMoney } from "../normalize";
 import { normalizeUrl, normalizeUrlWithBase, domainOf, sameRegistrableDomain } from "../url-policy";
 import { WIKIPEDIA_LEAD_PAGES } from "../registry";
+import { validateConfig, runParserConfig } from "../parser-config";
 import type { Adapter, AdapterContext, AdapterOutput, FieldClaim, ScholarshipRecord, UniRecord } from "../types";
 
 /**
@@ -250,6 +251,32 @@ async function scanScholarships(
       }
     }
   }
+
+  // Active declarative parser config (spec §7.3) — takes precedence over the
+  // generic anchor heuristic when the source has a promoted config.
+  if (ctx.parserConfig && ctx.parserConfig.pageType === "scholarship-listing") {
+    const parsed = validateConfig(ctx.parserConfig.data);
+    if (parsed.ok) {
+      const run = runParserConfig(parsed.config, res.body, finalUrl, ctx.now, cfg.provider);
+      for (const item of run.listings) addCandidate(item.url, item.name);
+      if (run.listings.length > 0) {
+        const bounded2 = candidates.slice(0, MAX_LINKS_PER_SCAN);
+        const skip2 = Math.max(0, Number(jobPayload.skip) || 0);
+        const slice2 = bounded2.slice(skip2, skip2 + DETAIL_BATCH);
+        const more2 = skip2 + DETAIL_BATCH < bounded2.length;
+        return {
+          records: [],
+          claims: [],
+          nextPayload: slice2.length ? { stage: "detail", urls: slice2.map((c) => c.url), names: slice2.map((c) => c.text), skip: skip2, total: bounded2.length } : more2 ? { stage: "scan", skip: skip2 + DETAIL_BATCH } : null,
+          done: !slice2.length && !more2,
+          metrics: { linksFound: bounded2.length, detailsFetched: 0, recordsExtracted: 0, viaParserConfig: 1 },
+        };
+      }
+    } else {
+      ctx.log("warn", "parser config invalid at run time — heuristic fallback");
+    }
+  }
+
   for (const a of extractAnchors(res.body)) addCandidate(a.href, a.text);
 
   const bounded = candidates.slice(0, MAX_LINKS_PER_SCAN);
@@ -306,6 +333,19 @@ async function detailScholarships(
       continue; // single dead detail page never fails the batch
     }
     detailsFetched += 1;
+
+    // Active declarative detail config (spec §7.3) — evidence-preserving.
+    if (ctx.parserConfig && ctx.parserConfig.pageType === "scholarship-detail") {
+      const parsed = validateConfig(ctx.parserConfig.data);
+      if (parsed.ok) {
+        const run = runParserConfig(parsed.config, res.body, url, ctx.now, cfg.provider);
+        records.push(...run.records);
+        claims.push(...run.claims);
+        continue;
+      }
+      ctx.log("warn", "parser config invalid at run time — heuristic fallback");
+    }
+
     const body = res.body;
     const bodyText = textOf(body);
     const sentences = sentencesOf(bodyText);

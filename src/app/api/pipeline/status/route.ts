@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const user = await currentUserFromRequest(req);
   if (!user) return Response.json({ error: "Not signed in" }, { status: 401 });
 
-  const [heartbeatRow, leader, queueGroups, lastRuns, sources, uniStates, schStates, recentObs, quarantined, dead] =
+  const [heartbeatRow, leader, queueGroups, lastRuns, sources, uniStates, schStates, recentObs, quarantined, dead, candByStatus, candByOrigin, discoveryStats, coverage, parserRows] =
     await Promise.all([
       db.pipelineState.findUnique({ where: { id: "worker-heartbeat" } }),
       leaderInfo(),
@@ -46,6 +46,19 @@ export async function GET(req: NextRequest) {
       }),
       db.pipelineObservation.count({ where: { status: "quarantined" } }),
       db.crawlJob.count({ where: { status: "dead" } }),
+      db.discoveryCandidate.groupBy({ by: ["status"], _count: { _all: true } }),
+      db.discoveryCandidate.groupBy({ by: ["origin"], _count: { _all: true } }),
+      db.pipelineState.findUnique({ where: { id: "discovery:stats" } }),
+      db.pipelineState.findUnique({ where: { id: "discovery:coverage" } }),
+      db.parserConfig.findMany({
+        orderBy: { updatedAt: "desc" },
+        take: 20,
+        select: {
+          id: true, sourceKey: true, domain: true, pageType: true, version: true,
+          status: true, generator: true, testsPassed: true, testsFailed: true,
+          recordCount: true, driftCount: true, lastDriftAt: true, updatedAt: true,
+        },
+      }),
     ]);
 
   const queue: Record<string, number> = {};
@@ -90,5 +103,21 @@ export async function GET(req: NextRequest) {
     })),
     quarantined,
     dead,
+    discovery: {
+      candidates: Object.fromEntries(candByStatus.map((g) => [g.status, g._count._all])),
+      byOrigin: Object.fromEntries(candByOrigin.map((g) => [g.origin, g._count._all])),
+      stats: safeParse(discoveryStats?.value),
+      coverage: safeParse(coverage?.value),
+      parserConfigs: parserRows,
+    },
   });
+}
+
+function safeParse(raw: string | undefined | null): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
