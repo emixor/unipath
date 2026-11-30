@@ -110,4 +110,4 @@ University and scholarship data is seeded from **open data only**: Wikidata, uni
 
 ## License
 
-AGPL-3.0 — see [LICENSE](LICENSE). Free forever, like education should be.
+AGPL-3.0 — see [LICENSE](LICENSE). Free forever, like education should be :)
