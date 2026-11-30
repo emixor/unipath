@@ -16,6 +16,12 @@ UniPath increases every student's odds of university admission and scholarships 
 - **No dark patterns.** A chronological feed option, granular notifications, honest AI labeling.
 - **AI assists, never replaces.** It coaches essays but refuses to write them. Admission chances are explained estimates with confidence bands — never verdicts.
 
+## Demo
+
+- **Vercel**: https://unipath-demo.vercel.app/
+- **Mirror**: https://g1r1v8a69mu1-d.space-z.ai/
+- **Preview Mirror**: https://preview-chat-a20d997b-adf2-4d25-b19c-542efbf49402.space-z.ai/
+
 ## Quickstart
 
 Prerequisites: [Bun](https://bun.com/docs/installation) (1.2+). Docker Compose is optional and ships as a working stack (see below).
